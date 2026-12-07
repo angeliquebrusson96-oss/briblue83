@@ -210,8 +210,8 @@ export function PassageDetailModal({ passage, client, onClose }) {
 }
 
 // ─── FICHE CLIENT ─────────────────────────────────────────────────────────────
-export function FicheClient({ client, passages, livraisons=[], rdvs=[], produitsStock=[], stockMeta={}, contrats={}, versements={}, onToggleVersement, onUpdateContrat, onDeleteContrat, onResetContratSignatures, onUpdateClient, onSaveLivraison, onDeleteLivraison, onUpdateStatutLivraison, onEdit, onDelete, onDeletePassage, onClose, onAddPassage, onEditPassage, onUpdatePassageStatus, onAddRdv, onEditRdv, onDeleteRdv, retardsCarnet={}, onToggleRetardCarnet, onEditLivraison }) {
-  const [tab, setTab] = useState("gestion");
+export function FicheClient({ client, passages, livraisons=[], rdvs=[], produitsStock=[], stockMeta={}, contrats={}, versements={}, onToggleVersement, onUpdateContrat, onDeleteContrat, onResetContratSignatures, onUpdateClient, onSaveLivraison, onDeleteLivraison, onUpdateStatutLivraison, onEdit, onDelete, onDeletePassage, onClose, onAddPassage, onEditPassage, onUpdatePassageStatus, onAddRdv, onEditRdv, onDeleteRdv, retardsCarnet={}, onToggleRetardCarnet, onEditLivraison, initialTab }) {
+  const [tab, setTab] = useState(initialTab || "gestion");
   const [notesPrivees, setNotesPrivees] = useState(client.notesPrivees||"");
   const [notesSaved, setNotesSaved] = useState(false);
   const saveNotesPrivees = () => {

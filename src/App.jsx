@@ -1393,6 +1393,8 @@ export default function App() {
   const [notes, setNotes] = useState([]);
   const [ready, setReady] = useState(false);
   const [ficheClient, setFicheClient] = useState(null);
+  const [ficheClientTab, setFicheClientTab] = useState(null);
+  const openFicheClient = useCallback((c, tab=null) => { setFicheClient(c); setFicheClientTab(tab); }, []);
   const [showFormClient, setShowFormClient] = useState(false);
   const [editClient, setEditClient] = useState(null);
   const [showFormPassage, setShowFormPassage] = useState(false);
@@ -1691,7 +1693,7 @@ export default function App() {
             const cli = clientsRef.current.find(cl => cl.id === newSig.clientId);
             const nomCli = cli?.nom || newSig.clientId;
             const isComplet = newSig.statut === "signe_complet";
-            recordEvent("signature", nomCli);
+            recordEvent("signature", nomCli, { kind:"contrat", id:newSig.clientId });
             if (readLS("notif_enabled", true) && readLS("notif_evt_signature", true)) {
               playNotifSound();
               toastInfo(isComplet
@@ -1888,7 +1890,7 @@ export default function App() {
         return next;
       });
     }
-    setShowFormClient(false);setEditClient(null);setFicheClient(clientData);
+    setShowFormClient(false);setEditClient(null);setFicheClient(clientData);setFicheClientTab(null);
     if (envoyerContrat && isNew) {
       setTimeout(() => envoyerContratSignature(clientData), 500);
     }
@@ -2340,7 +2342,7 @@ export default function App() {
             onEditPassage={p=>{setEditPassage(p);setDefaultClientId(p.clientId);setShowFormPassage(true);}}
             onAddRapport={()=>setShowPlanRapport(true)}
             onAddClient={openAddClient}
-            onClientClick={setFicheClient}
+            onClientClick={openFicheClient}
             onAddLivraison={()=>{setDefaultLivraisonClientId("");setEditLivraison(null);setShowFormLivraison(true);}}
             onEditLivraison={openEditLivraison}
             onDeleteEvent={deleteEvent}
@@ -2353,13 +2355,13 @@ export default function App() {
             retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet}
             contrats={contrats}
             onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)}
-            onClientClick={setFicheClient} onEditLivraison={openEditLivraison}/>
+            onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>
         )}
       </div>
     </div>
     {ficheClient&&(()=>{
       const latest=clients.find(c=>c.id===ficheClient.id)||ficheClient;
-      return <FicheClient client={latest} passages={passages} livraisons={livraisons.filter(l=>l.clientId===latest.id)} rdvs={rdvs} produitsStock={Object.keys(stock)} stockMeta={stockMeta} contrats={contrats} versements={versements} onToggleVersement={handleToggleVersement} onUpdateContrat={(contractId,data)=>setContrats(prev=>{ const next={...prev,[contractId]:{...prev[contractId],...data}}; saveContrats(next); return next; })} onDeleteContrat={()=>deleteContrat(latest.id)} onResetContratSignatures={()=>resetContratSignatures(latest.id)} onUpdateClient={c=>{ setClients(prev=>{ const next=prev.map(x=>x.id===c.id?c:x); saveClients(next); return next; }); setFicheClient(c); }} onSaveLivraison={saveLivraison} onDeleteLivraison={deleteLivraison} onUpdateStatutLivraison={updateStatutLivraison} onClose={()=>setFicheClient(null)} onEdit={()=>{setEditClient(latest);setShowFormClient(true);setFicheClient(null);}} onDelete={()=>deleteClient(latest.id)} onDeletePassage={deletePassage} onAddPassage={()=>openAddPassageFromClient(latest.id)} onEditPassage={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddRdv={()=>{setEditRdv({clientId:latest.id});setShowFormRdv(true);}} onEditRdv={r=>{setEditRdv(r);setShowFormRdv(true);}} onDeleteRdv={deleteRdv} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} onEditLivraison={openEditLivraison}/>;
+      return <FicheClient client={latest} passages={passages} livraisons={livraisons.filter(l=>l.clientId===latest.id)} rdvs={rdvs} produitsStock={Object.keys(stock)} stockMeta={stockMeta} contrats={contrats} versements={versements} onToggleVersement={handleToggleVersement} onUpdateContrat={(contractId,data)=>setContrats(prev=>{ const next={...prev,[contractId]:{...prev[contractId],...data}}; saveContrats(next); return next; })} onDeleteContrat={()=>deleteContrat(latest.id)} onResetContratSignatures={()=>resetContratSignatures(latest.id)} onUpdateClient={c=>{ setClients(prev=>{ const next=prev.map(x=>x.id===c.id?c:x); saveClients(next); return next; }); setFicheClient(c); }} onSaveLivraison={saveLivraison} onDeleteLivraison={deleteLivraison} onUpdateStatutLivraison={updateStatutLivraison} onClose={()=>setFicheClient(null)} onEdit={()=>{setEditClient(latest);setShowFormClient(true);setFicheClient(null);}} onDelete={()=>deleteClient(latest.id)} onDeletePassage={deletePassage} onAddPassage={()=>openAddPassageFromClient(latest.id)} onEditPassage={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddRdv={()=>{setEditRdv({clientId:latest.id});setShowFormRdv(true);}} onEditRdv={r=>{setEditRdv(r);setShowFormRdv(true);}} onDeleteRdv={deleteRdv} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} onEditLivraison={openEditLivraison} initialTab={ficheClientTab}/>;
     })()}
     {showFormRdv&&<FormRdv initial={editRdv} clients={clients} onSave={saveRdv} onClose={()=>{setShowFormRdv(false);setEditRdv(null);}}/>}
     {showPlanRapport&&<ModalPlanifierRapport clients={clients} onSave={planifierRapport} onClose={()=>setShowPlanRapport(false)}/>}
@@ -2400,6 +2402,7 @@ export default function App() {
       if (e.refKind === "rdv")       { const o = rdvs.find(r=>r.id===e.refId);       return o ? {kind:"rdv",obj:o} : null; }
       if (e.refKind === "passage")   { const o = passages.find(p=>p.id===e.refId);   return o ? {kind:"passage",obj:o} : null; }
       if (e.refKind === "livraison") { const o = livraisons.find(l=>l.id===e.refId); return o ? {kind:"livraison",obj:o} : null; }
+      if (e.refKind === "contrat")   { const o = clients.find(c=>c.id===e.refId);     return o ? {kind:"contrat",obj:o} : null; }
       return null;
     }
     if (!e.label) return null;
@@ -2431,6 +2434,7 @@ export default function App() {
     if (t.kind === "rdv")            { setEditRdv(t.obj); setShowFormRdv(true); }
     else if (t.kind === "passage")   { setEditPassage(t.obj); setDefaultClientId(t.obj.clientId); setShowFormPassage(true); }
     else if (t.kind === "livraison") { openEditLivraison(t.obj); }
+    else if (t.kind === "contrat")   { openFicheClient(t.obj, "contrat"); }
   };
 
   const unreadCount = events.filter(e => !eventsSeenAt || e.at > eventsSeenAt).length;
@@ -2628,11 +2632,11 @@ export default function App() {
         <>
           {page!=="dashboard"&&(<div style={{padding:"16px 16px 4px"}}><h2 style={{margin:0,fontSize:21,fontWeight:800,color:"#0f172a",letterSpacing:-0.5}}>{PAGE_LABELS[page]}</h2></div>)}
           <div style={{padding:"6px 14px calc(80px + env(safe-area-inset-bottom,0px))",overflowX:"hidden"}}>
-            {page==="dashboard"&&<Dashboard clients={clients} passages={passages} rdvs={rdvs} onClientClick={setFicheClient} onAddPassage={(opts)=>{setEditPassage(opts?.date||opts?.type?{date:opts?.date,type:opts?.type}:null);setDefaultClientId(opts?.clientId||"");setShowFormPassage(true);}} onAddLivraison={()=>{setDefaultLivraisonClientId("");setEditLivraison(null);setShowFormLivraison(true);}} onAddClient={openAddClient} onAddRdv={(opts)=>{setEditRdv(opts?.date?{date:opts.date}:null);setShowFormRdv(true);}} onEditPassage={openEditPassage} onEditRdv={r=>{setEditRdv(r);setShowFormRdv(true);}} notes={notes} onNotesChange={n=>{setNotes(n);saveNotes(n);}}/>}
-            {page==="clients"&&<PageClients clients={clients} passages={passages} contrats={contrats} versements={versements} onUpdateContrat={(contractId,data)=>setContrats(prev=>{ const next={...prev,[contractId]:{...prev[contractId],...data}}; saveContrats(next); return next; })} onToggleVersement={handleToggleVersement} onClientClick={setFicheClient} onAdd={openAddClient}/>}
-            {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={setFicheClient}/>}
+            {page==="dashboard"&&<Dashboard clients={clients} passages={passages} rdvs={rdvs} onClientClick={openFicheClient} onAddPassage={(opts)=>{setEditPassage(opts?.date||opts?.type?{date:opts?.date,type:opts?.type}:null);setDefaultClientId(opts?.clientId||"");setShowFormPassage(true);}} onAddLivraison={()=>{setDefaultLivraisonClientId("");setEditLivraison(null);setShowFormLivraison(true);}} onAddClient={openAddClient} onAddRdv={(opts)=>{setEditRdv(opts?.date?{date:opts.date}:null);setShowFormRdv(true);}} onEditPassage={openEditPassage} onEditRdv={r=>{setEditRdv(r);setShowFormRdv(true);}} notes={notes} onNotesChange={n=>{setNotes(n);saveNotes(n);}}/>}
+            {page==="clients"&&<PageClients clients={clients} passages={passages} contrats={contrats} versements={versements} onUpdateContrat={(contractId,data)=>setContrats(prev=>{ const next={...prev,[contractId]:{...prev[contractId],...data}}; saveContrats(next); return next; })} onToggleVersement={handleToggleVersement} onClientClick={openFicheClient} onAdd={openAddClient}/>}
+            {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
             {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
-            {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={setFicheClient} onEditLivraison={openEditLivraison}/>}
+            {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
             {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
           </div>
         </>
@@ -2666,11 +2670,11 @@ export default function App() {
           <div style={{flex:1,overflowY:"auto",WebkitOverflowScrolling:"touch",minWidth:0}}>
             <div style={{padding:"20px 28px 80px",maxWidth:860,margin:"0 auto"}}>
               {page!=="dashboard"&&(<div style={{marginBottom:16}}><h2 style={{margin:0,fontSize:24,fontWeight:800,color:"#0f172a",letterSpacing:-0.5}}>{PAGE_LABELS[page]}</h2></div>)}
-              {page==="dashboard"&&<Dashboard clients={clients} passages={passages} rdvs={rdvs} onClientClick={setFicheClient} onAddPassage={()=>{setDefaultClientId("");setShowFormPassage(true);}} onAddLivraison={()=>{setDefaultLivraisonClientId("");setEditLivraison(null);setShowFormLivraison(true);}} onAddClient={openAddClient} onAddRdv={(opts)=>{setEditRdv(opts?.date?{date:opts.date}:null);setShowFormRdv(true);}} onEditPassage={openEditPassage} onEditRdv={r=>{setEditRdv(r);setShowFormRdv(true);}} notes={notes} onNotesChange={n=>{setNotes(n);saveNotes(n);}}/>}
-              {page==="clients"&&<PageClients clients={clients} passages={passages} contrats={contrats} versements={versements} onUpdateContrat={(contractId,data)=>setContrats(prev=>{ const next={...prev,[contractId]:{...prev[contractId],...data}}; saveContrats(next); return next; })} onToggleVersement={handleToggleVersement} onClientClick={setFicheClient} onAdd={openAddClient}/>}
-              {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={setFicheClient}/>}
+              {page==="dashboard"&&<Dashboard clients={clients} passages={passages} rdvs={rdvs} onClientClick={openFicheClient} onAddPassage={()=>{setDefaultClientId("");setShowFormPassage(true);}} onAddLivraison={()=>{setDefaultLivraisonClientId("");setEditLivraison(null);setShowFormLivraison(true);}} onAddClient={openAddClient} onAddRdv={(opts)=>{setEditRdv(opts?.date?{date:opts.date}:null);setShowFormRdv(true);}} onEditPassage={openEditPassage} onEditRdv={r=>{setEditRdv(r);setShowFormRdv(true);}} notes={notes} onNotesChange={n=>{setNotes(n);saveNotes(n);}}/>}
+              {page==="clients"&&<PageClients clients={clients} passages={passages} contrats={contrats} versements={versements} onUpdateContrat={(contractId,data)=>setContrats(prev=>{ const next={...prev,[contractId]:{...prev[contractId],...data}}; saveContrats(next); return next; })} onToggleVersement={handleToggleVersement} onClientClick={openFicheClient} onAdd={openAddClient}/>}
+              {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
               {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
-              {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={setFicheClient} onEditLivraison={openEditLivraison}/>}
+              {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
               {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
             </div>
           </div>
@@ -2707,7 +2711,7 @@ export default function App() {
       {/* MODALS */}
       {ficheClient&&(()=>{
         const latest=clients.find(c=>c.id===ficheClient.id)||ficheClient;
-        return <FicheClient client={latest} passages={passages} livraisons={livraisons.filter(l=>l.clientId===latest.id)} rdvs={rdvs} produitsStock={Object.keys(stock)} stockMeta={stockMeta} contrats={contrats} versements={versements} onToggleVersement={handleToggleVersement} onUpdateContrat={(contractId,data)=>setContrats(prev=>{ const next={...prev,[contractId]:{...prev[contractId],...data}}; saveContrats(next); return next; })} onDeleteContrat={()=>deleteContrat(latest.id)} onResetContratSignatures={()=>resetContratSignatures(latest.id)} onUpdateClient={c=>{ setClients(prev=>{ const next=prev.map(x=>x.id===c.id?c:x); saveClients(next); return next; }); setFicheClient(c); }} onSaveLivraison={saveLivraison} onDeleteLivraison={deleteLivraison} onUpdateStatutLivraison={updateStatutLivraison} onClose={()=>setFicheClient(null)} onEdit={()=>{setEditClient(latest);setShowFormClient(true);setFicheClient(null);}} onDelete={()=>deleteClient(latest.id)} onDeletePassage={deletePassage} onAddPassage={()=>openAddPassageFromClient(latest.id)} onEditPassage={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddRdv={()=>{setEditRdv({clientId:latest.id});setShowFormRdv(true);}} onEditRdv={r=>{setEditRdv(r);setShowFormRdv(true);}} onDeleteRdv={deleteRdv} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} onEditLivraison={openEditLivraison}/>;
+        return <FicheClient client={latest} passages={passages} livraisons={livraisons.filter(l=>l.clientId===latest.id)} rdvs={rdvs} produitsStock={Object.keys(stock)} stockMeta={stockMeta} contrats={contrats} versements={versements} onToggleVersement={handleToggleVersement} onUpdateContrat={(contractId,data)=>setContrats(prev=>{ const next={...prev,[contractId]:{...prev[contractId],...data}}; saveContrats(next); return next; })} onDeleteContrat={()=>deleteContrat(latest.id)} onResetContratSignatures={()=>resetContratSignatures(latest.id)} onUpdateClient={c=>{ setClients(prev=>{ const next=prev.map(x=>x.id===c.id?c:x); saveClients(next); return next; }); setFicheClient(c); }} onSaveLivraison={saveLivraison} onDeleteLivraison={deleteLivraison} onUpdateStatutLivraison={updateStatutLivraison} onClose={()=>setFicheClient(null)} onEdit={()=>{setEditClient(latest);setShowFormClient(true);setFicheClient(null);}} onDelete={()=>deleteClient(latest.id)} onDeletePassage={deletePassage} onAddPassage={()=>openAddPassageFromClient(latest.id)} onEditPassage={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddRdv={()=>{setEditRdv({clientId:latest.id});setShowFormRdv(true);}} onEditRdv={r=>{setEditRdv(r);setShowFormRdv(true);}} onDeleteRdv={deleteRdv} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} onEditLivraison={openEditLivraison} initialTab={ficheClientTab}/>;
       })()}
 
       {showFormClient&&<FormClient initial={editClient} clients={clients} onSave={saveClient} onClose={()=>{setShowFormClient(false);setEditClient(null);}}/>}
@@ -2756,7 +2760,7 @@ export default function App() {
                       <button onClick={(e)=>{e.stopPropagation();dismissAlerte(c.id);}} title="Masquer" style={{position:"absolute",top:8,right:8,zIndex:2,width:26,height:26,borderRadius:8,background:"rgba(0,0,0,0.08)",border:"none",cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}} className="btn-hover">
                         <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                       </button>
-                      <div onClick={()=>{setShowModalAlertes(false);setFicheClient(c);}} className="card-hover" style={{cursor:"pointer"}}>
+                      <div onClick={()=>{setShowModalAlertes(false);setFicheClient(c);setFicheClientTab(null);}} className="card-hover" style={{cursor:"pointer"}}>
                         <div style={{display:"flex",alignItems:"center",gap:12,padding:"14px 16px",paddingRight:40}}>
                           <Avatar nom={c.nom} size={42} photo={c.photoPiscine}/>
                           <div style={{flex:1,minWidth:0}}>
