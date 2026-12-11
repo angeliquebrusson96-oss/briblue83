@@ -7,7 +7,7 @@ import { signInAnonymously, onAuthStateChanged } from "firebase/auth";
 import { auth } from "./lib/firebase";
 
 import { DS, Ico, IconFiche, CLIENTS_INIT, PASSAGES_INIT, PRODUITS_DEFAUT, PRODUITS_META_DEFAUT, MOIS, AC } from "./utils/constants";
-import { migrateMois, alerteClient, getEntretienMois, getControleMois, isEntretienType, isControleType, TODAY, MOIS_NOW, YEAR_NOW, totalAnnuel, getMoisVal, daysUntil } from "./utils/helpers";
+import { migrateMois, alerteClient, getEntretienMois, getControleMois, isEntretienType, isControleType, TODAY, MOIS_NOW, YEAR_NOW, totalAnnuel, getMoisVal, daysUntil, uid } from "./utils/helpers";
 import { GlobalStyles, setupPWA, sendLocalNotification, playNotifSound, playChimeMorning, playAlertRdv, playSound, toastInfo, toastError, showConfirm, ToastContainer, ConfirmModal } from "./styles";
 import { useIsMobile, useOnlineStatus, Modal, BtnPrimary, Card, Section, Avatar, Tag } from "./components/ui";
 import { FormClient } from "./components/FormClient";
@@ -22,6 +22,7 @@ import { PageRdv } from "./pages/PageRdv";
 import { CarnetPublic } from "./pages/CarnetClient";
 import { PageDocuments } from "./pages/PageDocuments";
 import { PageGestion } from "./pages/PageGestion";
+import { PageFactures } from "./pages/PageFactures";
 import { PageParametres } from "./pages/PageParametres";
 import { PageSecretaire, ModalPlanifierRapport } from "./pages/PageSecretaire";
 
@@ -166,7 +167,7 @@ function ModalStock({ stock, stockMeta={}, onClose, onUpdateStock, onUpdateMeta,
   const qtyInputRef = useRef(null);
 
   const getMeta = (nom) => ({
-    unite: "unité", seuil: 2, categorie: "traitement", prix: 0,
+    unite: "unité", seuil: 2, categorie: "traitement", prix: 0, fournisseur: "",
     ...(PRODUITS_META_DEFAUT[nom] || {}),
     ...(stockMeta[nom] || {}),
   });
@@ -525,6 +526,18 @@ function ModalStock({ stock, stockMeta={}, onClose, onUpdateStock, onUpdateMeta,
                           fontFamily:"inherit",color:"#0f172a",background:"#fff",boxSizing:"border-box"}}/>
                       <span style={{position:"absolute",right:8,top:"50%",transform:"translateY(-50%)",fontSize:11,color:"#94a3b8",pointerEvents:"none"}}>€</span>
                     </div>
+                  </div>
+
+                  {/* Fournisseur — sert au catalogue utilisé par la facturation
+                      (lignes "Vente") pour retrouver d'où vient le produit. */}
+                  <div style={{display:"flex",alignItems:"center",gap:10}}>
+                    <span style={{fontSize:11,color:"#64748b",fontWeight:600,width:64,flexShrink:0}}>Fournisseur</span>
+                    <input type="text" value={meta.fournisseur||""}
+                      onChange={e=>setMeta(nom,{fournisseur:e.target.value})}
+                      placeholder="ex: Irripool"
+                      style={{flex:1,minWidth:0,padding:"6px 8px",borderRadius:8,
+                        border:"1.5px solid #e2e8f0",fontSize:12,outline:"none",
+                        fontFamily:"inherit",color:"#0f172a",background:"#fff",boxSizing:"border-box"}}/>
                   </div>
 
                   {/* Nom — renommer si besoin (typo, produit remplacé…). Un produit
@@ -1391,6 +1404,8 @@ export default function App() {
   const [versements, setVersements] = useState({});
   const [retardsCarnet, setRetardsCarnet] = useState({});
   const [notes, setNotes] = useState([]);
+  const [factures, setFactures] = useState({});
+  const [factureCounter, setFactureCounter] = useState({});
   const [ready, setReady] = useState(false);
   const [ficheClient, setFicheClient] = useState(null);
   const [ficheClientTab, setFicheClientTab] = useState(null);
@@ -1477,6 +1492,8 @@ export default function App() {
     const versementsData = readLS("bb_versements_v1", {});
     const retardsCarnetData = readLS("bb_retards_carnet_v1", {});
     const notesData     = readLS("bb_notes_v1",     []);
+    const facturesData  = readLS("bb_factures_v1",  {});
+    const factureCounterData = readLS("bb_facture_counter_v1", {});
     // Un produit "par défaut" supprimé ou renommé par l'admin est marqué
     // stockMeta[nom].hidden=true — on ne le réinjecte plus jamais ensuite,
     // sinon il réapparaîtrait fantôme à chaque chargement.
@@ -1485,6 +1502,7 @@ export default function App() {
     setClients(cMigrated); setPassages(passagesData); setLivraisons(livraisonsData);
     setRdvs(rdvsData); setStock(sWithDefaults); setStockMeta(stockMetaData); setContrats(contratsData); setVersements(versementsData); setRetardsCarnet(retardsCarnetData);
     setNotes(notesData);
+    setFactures(facturesData); setFactureCounter(factureCounterData);
   }, []);
 
   // ─── SAVE CALLBACKS (déclarés avant runPhotoMigration qui en dépend) ────────────
@@ -1497,6 +1515,8 @@ export default function App() {
   const saveContrats  = useCallback((data) => save("bb_contrats_v1",   data), []);
   const saveVersements = useCallback((data) => save("bb_versements_v1", data), []);
   const saveRetardsCarnet = useCallback((data) => save("bb_retards_carnet_v1", data), []);
+  const saveFactures = useCallback((data) => save("bb_factures_v1", data), []);
+  const saveFactureCounter = useCallback((data) => save("bb_facture_counter_v1", data), []);
   const saveNotes     = useCallback((data) => save("bb_notes_v1",      data), []);
 
   // ─── MIGRATION PHOTOS passages + clients ─────────────────────────────────────
@@ -1737,6 +1757,10 @@ export default function App() {
         if (data.versements && typeof data.versements === "object") setVersements(data.versements);
         if (data.retards    && typeof data.retards    === "object") setRetardsCarnet(data.retards);
       },
+      factures: (data) => {
+        if (data.data    && typeof data.data    === "object") setFactures(data.data);
+        if (data.counter && typeof data.counter === "object") setFactureCounter(data.counter);
+      },
     });
     return unsub; // désabonnement au démontage
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1967,6 +1991,44 @@ export default function App() {
       });
     });
   }, [saveContrats, syncContratServer]);
+
+  // ─── FACTURES ────────────────────────────────────────────────────────────
+  // Numérotation séquentielle par année civile (2026-001, 2026-002...) :
+  // obligation légale française de numérotation continue, sans trou — une
+  // facture n'est donc jamais supprimée après création, seulement annulée
+  // (le numéro reste "consommé" même si la facture est annulée).
+  const creerFacture = useCallback((clientId, lignes) => {
+    const annee = new Date().getFullYear();
+    const prochain = (factureCounter[annee] || 0) + 1;
+    const numero = `${annee}-${String(prochain).padStart(3, "0")}`;
+    const total = lignes.reduce((s, l) => s + (Number(l.qte) || 1) * (Number(l.prixUnitaire) || 0), 0);
+    const id = uid();
+    const facture = {
+      id, numero, clientId, lignes, total,
+      date: TODAY, statut: "brouillon", creeAt: new Date().toISOString(),
+    };
+    setFactureCounter(prev => {
+      const next = { ...prev, [annee]: prochain };
+      saveFactureCounter(next);
+      return next;
+    });
+    setFactures(prev => {
+      const next = { ...prev, [id]: facture };
+      saveFactures(next);
+      return next;
+    });
+    return facture;
+  }, [factureCounter, saveFactureCounter, saveFactures]);
+
+  const updateFactureStatut = useCallback((factureId, statut) => {
+    setFactures(prev => {
+      if (!prev[factureId]) return prev;
+      const champDate = statut === "envoyee" ? "envoyeeAt" : statut === "payee" ? "payeeAt" : statut === "annulee" ? "annuleeAt" : null;
+      const next = { ...prev, [factureId]: { ...prev[factureId], statut, ...(champDate ? { [champDate]: new Date().toISOString() } : {}) } };
+      saveFactures(next);
+      return next;
+    });
+  }, [saveFactures]);
 
   const savePassage = useCallback(async p=>{
     const existing = passages.find(x=>x.id===p.id);
@@ -2378,10 +2440,11 @@ export default function App() {
     { id:"interventions", l:"Rapports",     icon:(a)=><IconFiche size={22} color={a?DS.blue:"#94a3b8"}/> },
     { id:"rdv",           l:"Rendez-vous",  icon:(a)=><svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={a?"#818cf8":"#94a3b8"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><circle cx="12" cy="15" r="2.5" fill={a?"#818cf8":"none"}/></svg> },
     { id:"gestion",       l:"Gestion",      icon:(a)=><svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={a?"#7c3aed":"#94a3b8"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><line x1="6" y1="15" x2="10" y2="15"/><line x1="14" y1="15" x2="18" y2="15"/></svg> },
+    { id:"factures",      l:"Factures",     icon:(a)=><svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={a?"#059669":"#94a3b8"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 2h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V3a1 1 0 011-1z"/><path d="M15 2v5h5"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg> },
     { id:"parametres",    l:"Paramètres",   icon:(a)=><svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke={a?"#0f172a":"#94a3b8"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg> },
   ];
 
-  const PAGE_LABELS = { dashboard:`Bonjour Dorian 👋`, clients:"Clients", passages:"Rapports", interventions:"Rapports", rdv:"Rendez-vous", gestion:"Gestion", parametres:"Paramètres" };
+  const PAGE_LABELS = { dashboard:`Bonjour Dorian 👋`, clients:"Clients", passages:"Rapports", interventions:"Rapports", rdv:"Rendez-vous", gestion:"Gestion", factures:"Factures", parametres:"Paramètres" };
 
   const EVENT_META = {
     rapport:               { icon:"📋", verbe:"Rapport saisi",           color:"#0891b2" },
@@ -2637,6 +2700,7 @@ export default function App() {
             {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
             {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
             {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
+            {page==="factures"&&<PageFactures clients={clients} factures={factures} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut}/>}
             {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
           </div>
         </>
@@ -2675,6 +2739,7 @@ export default function App() {
               {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
               {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
               {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
+            {page==="factures"&&<PageFactures clients={clients} factures={factures} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut}/>}
               {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
             </div>
           </div>

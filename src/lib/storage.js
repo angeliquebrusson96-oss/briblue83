@@ -951,6 +951,7 @@ export function subscribeToRealtime(callbacks) {
     stock:      { keys: ["bb_stock_v1"],                            cb: (d) => callbacks.stock?.(d["data"]) },
     stock_meta: { keys: ["bb_stock_meta_v1"],                       cb: (d) => callbacks.stockMeta?.(d["data"]) },
     meta:       { keys: ["bb_versements_v1","bb_retards_carnet_v1","bb_notes_v1"], cb: (d) => callbacks.meta?.(d) },
+    factures:   { keys: ["bb_factures_v1","bb_facture_counter_v1"],             cb: (d) => callbacks.factures?.(d) },
   };
 
   for (const [docName, spec] of Object.entries(DOC_SPEC)) {
