@@ -2026,6 +2026,8 @@ export default function App() {
       id, numero, clientId, lignes, total,
       acompteValeur: options.acompteValeur || 0,
       acompteType: options.acompteType || "montant",
+      typeFacture: options.typeFacture || "standard", // "standard" | "acompte" | "solde"
+      devisId: options.devisId || null,
       date: TODAY, dateEcheance, statut: "envoyee",
       creeAt: nowIso, envoyeeAt: nowIso,
     };
@@ -2073,6 +2075,8 @@ export default function App() {
     const devisObj = {
       id, numero, clientId, lignes, total,
       validiteJours: options.validiteJours || 30,
+      acompteValeur: options.acompteValeur || 0,
+      acompteType: options.acompteType || "montant",
       date: TODAY, statut: "envoye",
       creeAt: nowIso, envoyeAt: nowIso,
     };
@@ -2097,6 +2101,34 @@ export default function App() {
     return devisObj;
   }, [devisCounter, saveDevisCounter, saveDevis, clients]);
 
+  // Modifier un devis pas encore accepté (lignes/acompte) — renvoie un nouvel
+  // email avec le même lien de signature, numéro et id inchangés.
+  const modifierDevis = useCallback((devisId, lignes, options = {}) => {
+    const existing = devis[devisId];
+    if (!existing) return;
+    if (existing.statut === "accepte") { toastWarn("Ce devis est déjà accepté, il ne peut plus être modifié."); return; }
+    const total = lignes.reduce((s, l) => s + (Number(l.qte) || 1) * (Number(l.prixUnitaire) || 0), 0);
+    const nowIso = new Date().toISOString();
+    const updated = {
+      ...existing, lignes, total,
+      acompteValeur: options.acompteValeur || 0,
+      acompteType: options.acompteType || "montant",
+      statut: "envoye", envoyeAt: nowIso, refuseAt: null,
+    };
+    setDevis(prev => {
+      const next = { ...prev, [devisId]: updated };
+      saveDevis(next);
+      return next;
+    });
+    const client = clients.find(c => c.id === existing.clientId);
+    if (client) {
+      envoyerDevisEmail(client, updated).then(ok => {
+        if (!ok) toastWarn("Devis modifié, mais l'email n'a pas pu être renvoyé — vérifie l'email du client.");
+      });
+    }
+    return updated;
+  }, [devis, saveDevis, clients]);
+
   const updateDevisStatut = useCallback((devisId, statut) => {
     setDevis(prev => {
       if (!prev[devisId]) return prev;
@@ -2107,17 +2139,50 @@ export default function App() {
     });
   }, [saveDevis]);
 
+  // Si le devis demande un acompte : émet une facture d'acompte distincte (son
+  // propre numéro) pour ce seul montant — la facture de solde se demande
+  // ensuite séparément via facturerSoldeDevis, une fois la prestation réalisée.
+  // Sinon : facture classique pour la totalité du devis. Comportement Tiime.
   const convertirDevisEnFacture = useCallback((devisId) => {
     const d = devis[devisId];
     if (!d) return;
     if (d.convertiFactureId) { toastWarn("Ce devis a déjà été converti en facture."); return; }
-    const facture = creerFacture(d.clientId, d.lignes);
+    const montantAcpt = d.acompteValeur ? (d.acompteType === "pourcentage" ? d.total * d.acompteValeur / 100 : Number(d.acompteValeur)) : 0;
+    if (montantAcpt > 0) {
+      const facture = creerFacture(d.clientId, [
+        { type: "prestation", description: `Acompte sur devis ${d.numero}${d.acompteType === "pourcentage" ? ` (${d.acompteValeur}%)` : ""}`, qte: 1, prixUnitaire: montantAcpt },
+      ], { typeFacture: "acompte", devisId });
+      setDevis(prev => {
+        const next = { ...prev, [devisId]: { ...prev[devisId], convertiFactureId: facture.id, factureAcompteId: facture.id } };
+        saveDevis(next);
+        return next;
+      });
+    } else {
+      const facture = creerFacture(d.clientId, d.lignes, { typeFacture: "standard", devisId });
+      setDevis(prev => {
+        const next = { ...prev, [devisId]: { ...prev[devisId], convertiFactureId: facture.id } };
+        saveDevis(next);
+        return next;
+      });
+    }
+  }, [devis, creerFacture, saveDevis]);
+
+  const facturerSoldeDevis = useCallback((devisId) => {
+    const d = devis[devisId];
+    if (!d || !d.factureAcompteId) return;
+    if (d.factureSoldeId) { toastWarn("Le solde de ce devis a déjà été facturé."); return; }
+    const factureAcompte = factures[d.factureAcompteId];
+    const montantAcpt = d.acompteType === "pourcentage" ? d.total * d.acompteValeur / 100 : Number(d.acompteValeur);
+    const facture = creerFacture(d.clientId, [
+      ...d.lignes,
+      { type: "prestation", description: `Acompte déjà facturé (facture n° ${factureAcompte?.numero || "?"})`, qte: 1, prixUnitaire: -montantAcpt },
+    ], { typeFacture: "solde", devisId });
     setDevis(prev => {
-      const next = { ...prev, [devisId]: { ...prev[devisId], convertiFactureId: facture.id } };
+      const next = { ...prev, [devisId]: { ...prev[devisId], factureSoldeId: facture.id } };
       saveDevis(next);
       return next;
     });
-  }, [devis, creerFacture, saveDevis]);
+  }, [devis, factures, creerFacture, saveDevis]);
 
   const savePassage = useCallback(async p=>{
     const existing = passages.find(x=>x.id===p.id);
@@ -2789,7 +2854,7 @@ export default function App() {
             {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
             {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
             {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
-            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onCreateDevis={creerDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture}/>}
+            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onCreateDevis={creerDevis} onModifyDevis={modifierDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture} onFacturerSolde={facturerSoldeDevis}/>}
             {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
           </div>
         </>
@@ -2828,7 +2893,7 @@ export default function App() {
               {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
               {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
               {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
-            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onCreateDevis={creerDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture}/>}
+            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onCreateDevis={creerDevis} onModifyDevis={modifierDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture} onFacturerSolde={facturerSoldeDevis}/>}
               {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
             </div>
           </div>

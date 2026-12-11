@@ -73,16 +73,17 @@ export default async function handler(req, res) {
       const client = clients.find(c => c.id === f.clientId);
       if (!client?.email) continue;
       const reste = resteAPayer(f);
+      const dateStr = new Date(f.date || new Date()).toLocaleDateString("fr", { day: "2-digit", month: "long", year: "numeric" });
       const ok = await sendEmail({
         to: [client.email],
         subject: `Rappel — Facture ${f.numero} en attente de paiement`,
         html: `<body style="font-family:Arial,sans-serif;padding:20px">
           <p>Bonjour <strong>${client.nom}</strong>,</p>
-          <p>Sauf erreur de notre part, la facture <strong>${f.numero}</strong> d'un montant de <strong>${fmtEuro(reste)}</strong> reste en attente de règlement.</p>
+          <p>Sauf erreur de notre part, la facture <strong>${f.numero}</strong>, émise le <strong>${dateStr}</strong>, d'un montant de <strong>${fmtEuro(reste)}</strong>, reste en attente de règlement.</p>
           <p>Merci de régulariser dans les meilleurs délais, ou de nous contacter si un paiement a déjà été effectué.</p>
           <p style="margin-top:24px">Cordialement,<br/><strong>Dorian Briaire</strong><br/>BRI BLUE — Entretien & Traitement de piscines<br/>06 67 18 61 15</p>
         </body>`,
-        text: `Bonjour ${client.nom},\n\nLa facture ${f.numero} (${fmtEuro(reste)}) reste en attente de règlement.\n\nCordialement,\nDorian Briaire - BRI BLUE`,
+        text: `Bonjour ${client.nom},\n\nLa facture ${f.numero}, émise le ${dateStr} (${fmtEuro(reste)}), reste en attente de règlement.\n\nCordialement,\nDorian Briaire - BRI BLUE`,
       }).catch(() => false);
       if (ok) { envoyees++; idsOk.push(id); }
     }

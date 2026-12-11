@@ -100,14 +100,15 @@ async function handlePost(req, res) {
   if (already) return res.status(200).json({ success: true, already: true });
 
   try {
+    const dateStr = new Date(signedAt || new Date()).toLocaleDateString("fr", { day: "2-digit", month: "long", year: "numeric" });
     await sendEmail({
       to: ["briblue83@hotmail.com"],
       subject: `Devis ${devisNumero} accepté par ${client?.nom || clientId}`,
       html: `<body style="font-family:Arial,sans-serif;padding:20px">
         <p>Bonjour Dorian,</p>
-        <p><strong>${client?.nom || clientId}</strong> a accepté et signé le devis <strong>${devisNumero}</strong>.</p>
+        <p><strong>${client?.nom || clientId}</strong> a accepté et signé le devis <strong>${devisNumero}</strong> le <strong>${dateStr}</strong>.</p>
       </body>`,
-      text: `${client?.nom || clientId} a accepté le devis ${devisNumero}.`,
+      text: `${client?.nom || clientId} a accepté le devis ${devisNumero} le ${dateStr}.`,
     });
   } catch (err) {
     console.error("devis POST email error:", err);
