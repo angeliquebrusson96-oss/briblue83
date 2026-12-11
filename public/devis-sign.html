@@ -103,7 +103,7 @@ async function loadDevis() {
     return;
   }
   try {
-    const res = await fetch(`/api/get-devis?clientId=${clientId}&devisId=${devisId}`);
+    const res = await fetch(`/api/devis?clientId=${clientId}&devisId=${devisId}`);
     const json = await res.json();
     if (!res.ok) throw new Error(json.error);
 
@@ -163,7 +163,7 @@ async function submitSignature() {
   document.getElementById('error-msg').innerHTML = '';
   try {
     const signatureClient = canvas.toDataURL('image/png');
-    const res = await fetch('/api/sign-devis', {
+    const res = await fetch('/api/devis', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ devisId, clientId, signatureClient, signedAt: new Date().toISOString() }),

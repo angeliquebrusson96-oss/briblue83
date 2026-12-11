@@ -1,4 +1,7 @@
 /* global process, Buffer */
+// ─── DEVIS CLIENT : LECTURE (GET) + SIGNATURE (POST) ────────────────────────
+// Fusionné dès la création (plutôt que get-devis.js + sign-devis.js séparés) :
+// le plan Vercel Hobby limite à 12 Serverless Functions par déploiement.
 import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 
@@ -19,9 +22,8 @@ const DEVIS_DOC = COLL.doc("devis");
 const FROM = "rapport-piscine@briblue83.com";
 const COPY_TO = "briblue83@hotmail.com";
 
-// Passe par /api/send-email (déjà déployé sur cette même instance) plutôt que
-// d'appeler Resend directement ici : évite de dupliquer la clé API dans un
-// nouveau fichier (et le blocage "secret detected" que ça déclencherait au push).
+// Passe par /api/send-email (même instance) plutôt que Resend directement,
+// pour ne jamais dupliquer la clé API dans ce fichier.
 async function sendEmail({ to, bcc, subject, html, text }) {
   const payload = { from: `BRIBLUE <${FROM}>`, to: Array.isArray(to) ? to : [to], subject, html, text };
   const allTo = payload.to.map(e => e.toLowerCase());
@@ -35,13 +37,37 @@ async function sendEmail({ to, bcc, subject, html, text }) {
   return res.ok;
 }
 
-export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-  if (req.method === "OPTIONS") return res.status(200).end();
-  if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+async function handleGet(req, res) {
+  const { clientId, devisId } = req.query;
+  if (!clientId || !devisId) return res.status(400).json({ error: "clientId et devisId requis" });
 
+  try {
+    const [clientsSnap, devisSnap] = await Promise.all([CLIENTS_DOC.get(), DEVIS_DOC.get()]);
+    const clients = (clientsSnap.exists && clientsSnap.data().data) || [];
+    const client = (Array.isArray(clients) ? clients : []).find(c => c.id === clientId);
+    if (!client) return res.status(404).json({ error: `Client introuvable (id: ${clientId})` });
+
+    const devisData = (devisSnap.exists && devisSnap.data().data) || {};
+    const devis = devisData[devisId];
+    if (!devis || devis.clientId !== clientId) return res.status(404).json({ error: "Devis introuvable" });
+
+    return res.status(200).json({
+      client: { id: client.id, nom: client.nom },
+      devis: {
+        numero: devis.numero,
+        lignes: devis.lignes || [],
+        total: devis.total || 0,
+        statut: devis.statut,
+        accepteAt: devis.accepteAt || null,
+      },
+    });
+  } catch (err) {
+    console.error("devis GET error:", err);
+    return res.status(500).json({ error: err.message });
+  }
+}
+
+async function handlePost(req, res) {
   const { devisId, clientId, signatureClient, signedAt } = req.body || {};
   if (!devisId || !clientId) return res.status(400).json({ error: "devisId et clientId requis" });
   if (!signatureClient) return res.status(400).json({ error: "signatureClient manquant" });
@@ -67,7 +93,7 @@ export default async function handler(req, res) {
       tx.set(DEVIS_DOC, { data: devisMap, savedAt: new Date().toISOString() }, { merge: true });
     });
   } catch (err) {
-    console.error("sign-devis transaction error:", err);
+    console.error("devis POST transaction error:", err);
     return res.status(500).json({ error: err.message });
   }
 
@@ -84,8 +110,18 @@ export default async function handler(req, res) {
       text: `${client?.nom || clientId} a accepté le devis ${devisNumero}.`,
     });
   } catch (err) {
-    console.error("sign-devis email error:", err);
+    console.error("devis POST email error:", err);
   }
 
   return res.status(200).json({ success: true });
+}
+
+export default async function handler(req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  if (req.method === "OPTIONS") return res.status(200).end();
+  if (req.method === "GET") return handleGet(req, res);
+  if (req.method === "POST") return handlePost(req, res);
+  return res.status(405).json({ error: "Method not allowed" });
 }

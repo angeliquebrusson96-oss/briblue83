@@ -1001,7 +1001,7 @@ export function subscribeToRealtime(callbacks) {
           // ⚠️ "bb_contrats_v1" est exclu : contrairement aux autres clés, il
           // a PLUSIEURS écrivains indépendants du navigateur du technicien —
           // le client (sign.html) et Dorian en co-signature (sign-prestataire.html)
-          // écrivent via /api/sign-contract (Admin SDK), hors de cette app. Si le
+          // écrivent via /api/contract (Admin SDK), hors de cette app. Si le
           // technicien a la moindre écriture locale en attente sur "bb_contrats_v1"
           // (ex: il vient de cliquer "Envoyer pour signature"), ce garde-fou
           // ignorerait alors AUSSI la vraie signature du client qui vient d'arriver

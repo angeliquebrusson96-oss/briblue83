@@ -121,7 +121,7 @@ async function loadContract() {
   }
 
   try {
-    const res = await fetch(`/api/get-contract?clientId=${clientId}`);
+    const res = await fetch(`/api/contract?clientId=${clientId}`);
     const json = await res.json();
     if (!res.ok) throw new Error(json.error);
 
@@ -226,7 +226,7 @@ async function submitSignature() {
 
   try {
     const signatureClient = canvas.toDataURL('image/png');
-    const res = await fetch('/api/sign-contract', {
+    const res = await fetch('/api/contract', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

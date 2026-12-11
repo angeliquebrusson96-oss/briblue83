@@ -1,4 +1,9 @@
 /* global process, Buffer */
+// ─── CONTRAT CLIENT : LECTURE (GET) + SIGNATURE (POST) ──────────────────────
+// Fusionné depuis get-contract.js + sign-contract.js : le plan Vercel Hobby
+// limite à 12 Serverless Functions par déploiement, et ces deux routes sont
+// toujours utilisées ensemble (sign.html / sign-prestataire.html) — les
+// regrouper libère un slot sans rien changer au comportement.
 import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 
@@ -17,47 +22,87 @@ if (!getApps().length) {
 const db   = getFirestore();
 const COLL = db.collection("briblue");
 
-// Documents séparés — nouvelle architecture
 const CLIENTS_DOC  = COLL.doc("clients");
 const CONTRATS_DOC = COLL.doc("contrats");
 const LEGACY_DOC   = COLL.doc("app_data"); // fallback migration
 
-const RESEND_KEY = "re_FLTMeUdh_vL8QGqJhP2C293WEVCm9c7rh";
 const FROM = "rapport-piscine@briblue83.com";
 const COPY_TO = "briblue83@hotmail.com";
 
-// BCC automatique sur tous les emails client sauf ceux déjà adressés à Dorian
+// Passe par /api/send-email (même instance) plutôt que Resend directement,
+// pour ne jamais dupliquer la clé API dans ce fichier.
 async function sendEmail({ to, bcc, subject, html, text }) {
-  const payload = {
-    from: `BRIBLUE <${FROM}>`,
-    to: Array.isArray(to) ? to : [to],
-    subject, html, text,
-  };
+  const payload = { from: `BRIBLUE <${FROM}>`, to: Array.isArray(to) ? to : [to], subject, html, text };
   const allTo = payload.to.map(e => e.toLowerCase());
-  if (!allTo.includes(COPY_TO.toLowerCase())) {
-    payload.bcc = bcc ? [...(Array.isArray(bcc) ? bcc : [bcc]), COPY_TO] : [COPY_TO];
-  }
-  const res = await fetch("https://api.resend.com/emails", {
+  if (!allTo.includes(COPY_TO.toLowerCase())) payload.bcc = bcc ? [...(Array.isArray(bcc) ? bcc : [bcc]), COPY_TO] : [COPY_TO];
+  const baseUrl = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://briblue83.vercel.app";
+  const res = await fetch(`${baseUrl}/api/send-email`, {
     method: "POST",
-    headers: { "Authorization": `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   return res.ok;
 }
 
-export default async function handler(req, res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-  if (req.method === "OPTIONS") return res.status(200).end();
-  if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+// Lit un champ depuis le nouveau document OU depuis l'ancien app_data (fallback migration)
+async function readField(docName, field, legacyKey) {
+  const snap = await COLL.doc(docName).get();
+  if (snap.exists) {
+    const val = snap.data()[field];
+    if (val !== undefined) return val;
+  }
+  const legacy = await LEGACY_DOC.get();
+  if (legacy.exists) return legacy.data()[legacyKey] ?? null;
+  return null;
+}
 
+async function handleGet(req, res) {
+  const { clientId } = req.query;
+  if (!clientId) return res.status(400).json({ error: "clientId manquant" });
+
+  try {
+    const [clients, contrats] = await Promise.all([
+      readField("clients",  "data", "bb_clients_v2"),
+      readField("contrats", "data", "bb_contrats_v1"),
+    ]);
+
+    const clientList = Array.isArray(clients) ? clients : [];
+    const client = clientList.find(c => c.id === clientId);
+    if (!client) return res.status(404).json({ error: `Client introuvable (id: ${clientId})` });
+
+    const contractId = `CT-${clientId}`;
+    const contrat = (contrats && contrats[contractId]) || null;
+
+    return res.status(200).json({
+      client: {
+        id:               client.id,
+        nom:              client.nom,
+        adresse:          client.adresse          || "",
+        formule:          client.formule          || "",
+        bassin:           client.bassin           || "",
+        volume:           client.volume           || 0,
+        prixPassageE:     client.prixPassageE     || 0,
+        prixPassageC:     client.prixPassageC     || 0,
+        dateDebut:        client.dateDebut        || "",
+        dateFin:          client.dateFin          || "",
+        moisParMois:      client.moisParMois      || {},
+        email:            client.email            || "",
+        notesTarifaires:  client.notesTarifaires  || "",
+      },
+      contrat,
+      dejaSigné: contrat?.statut === "signe_complet",
+      signedAt:  contrat?.signedAt || null,
+    });
+  } catch (err) {
+    console.error("contract GET error:", err);
+    return res.status(500).json({ error: err.message });
+  }
+}
+
+async function handlePost(req, res) {
   const { contractId, clientId, signatureClient, signaturePrestataire, signedAt, statut_override, isPrestataire } = req.body;
   if (!contractId || !clientId) return res.status(400).json({ error: "contractId et clientId requis" });
 
-  // ── TRANSACTION ATOMIQUE ──────────────────────────────────────────────────
-  // Garantit qu'une seule requête passe même si 3 clics simultanés arrivent.
-  // La lecture + écriture sont atomiques : impossible d'envoyer 2 emails.
   let client = null;
   let actionDone = null;
   let contractSnapshot = null;
@@ -65,20 +110,17 @@ export default async function handler(req, res) {
 
   try {
     await db.runTransaction(async (tx) => {
-      // Lire les deux documents concernés (+ legacy pour migration)
       const [clientsSnap, contratsSnap, legacySnap] = await Promise.all([
         tx.get(CLIENTS_DOC),
         tx.get(CONTRATS_DOC),
         tx.get(LEGACY_DOC),
       ]);
 
-      // Clients : nouveau document en priorité, sinon legacy
       const clientsData = (clientsSnap.exists && clientsSnap.data().data)
         || (legacySnap.exists && legacySnap.data()["bb_clients_v2"])
         || [];
       client = (Array.isArray(clientsData) ? clientsData : []).find(c => c.id === clientId) || null;
 
-      // Contrats : nouveau document en priorité, sinon legacy
       const contratsData = (contratsSnap.exists && contratsSnap.data().data)
         || (legacySnap.exists && legacySnap.data()["bb_contrats_v1"])
         || {};
@@ -86,7 +128,6 @@ export default async function handler(req, res) {
       const existing = contrats[contractId] || {};
       const nowTs = new Date().toISOString();
 
-      // CAS 1 — demande envoyée
       if (statut_override === "demande_envoyee") {
         if (existing.statut && existing.statut !== "demande_envoyee") {
           actionDone = "skipped"; return;
@@ -97,7 +138,6 @@ export default async function handler(req, res) {
         return;
       }
 
-      // CAS 2 — co-signature Dorian
       if (isPrestataire === true) {
         if (existing.statut === "signe_complet") { actionDone = "already"; return; }
         contrats[contractId] = {
@@ -112,7 +152,6 @@ export default async function handler(req, res) {
         return;
       }
 
-      // CAS 3 — signature client
       if (!signatureClient) throw new Error("signatureClient manquant");
       if (existing.statut === "signe_client" || existing.statut === "signe_complet") {
         actionDone = "already"; return;
@@ -128,17 +167,15 @@ export default async function handler(req, res) {
       actionDone = "signe_client";
     });
   } catch (err) {
-    console.error("sign-contract transaction error:", err);
+    console.error("contract POST transaction error:", err);
     return res.status(500).json({ error: err.message });
   }
 
-  // ── EMAILS (hors transaction — Firestore est déjà validé) ─────────────────
   try {
     if (actionDone === "skipped")        return res.status(200).json({ success: true, skipped: true });
     if (actionDone === "already")        return res.status(200).json({ success: true, already: true });
     if (actionDone === "demande_envoyee") return res.status(200).json({ success: true });
 
-    // Co-signature Dorian → email confirmation au client
     if (actionDone === "signe_complet") {
       if (client?.email) {
         const dateStr = new Date(contractSnapshot?.signedAt || new Date())
@@ -158,7 +195,6 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, contractId });
     }
 
-    // Signature client → confirmation + notification Dorian
     if (actionDone === "signe_client") {
       const dateStr = new Date(contractSnapshot?.signedAt || new Date())
         .toLocaleDateString("fr", { day: "2-digit", month: "long", year: "numeric" });
@@ -197,8 +233,17 @@ export default async function handler(req, res) {
 
     return res.status(200).json({ success: true });
   } catch (err) {
-    console.error("sign-contract email error:", err);
-    // La signature est déjà enregistrée dans Firestore, l'email seul a échoué
+    console.error("contract POST email error:", err);
     return res.status(200).json({ success: true, emailError: err.message });
   }
+}
+
+export default async function handler(req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  if (req.method === "OPTIONS") return res.status(200).end();
+  if (req.method === "GET") return handleGet(req, res);
+  if (req.method === "POST") return handlePost(req, res);
+  return res.status(405).json({ error: "Method not allowed" });
 }
