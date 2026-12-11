@@ -10,6 +10,26 @@ const FIREBASE_DEBOUNCE_MS = 800;
 const offlineQueue    = { pending: {} };
 const _debounceTimers = {};
 
+// ─── TOMBSTONES CONTRATS — mémoriser une suppression/réinitialisation volontaire ─
+// Purement local (jamais synchronisé) : évite qu'un vieux snapshot Firestore, pas
+// encore à jour avec la suppression (appel à /api/update-contract en vol), ne
+// "ressuscite" un contrat qu'on vient de supprimer pour en recréer un nouveau.
+const CONTRATS_TOMB_LS_KEY = "briblue_contrats_tombstones_v1";
+function _readContratTombstones() {
+  try {
+    const raw = localStorage.getItem(CONTRATS_TOMB_LS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+}
+export function markContratDeleted(id) {
+  if (!id) return;
+  try {
+    const tombs = _readContratTombstones();
+    tombs[id] = Date.now();
+    localStorage.setItem(CONTRATS_TOMB_LS_KEY, JSON.stringify(tombs));
+  } catch { /* noop */ }
+}
+
 // ─── DIAGNOSTICS — état de synchronisation exposé au panneau Paramètres ─────
 const _diag = { lastSyncAt: null, lastError: null, lastErrorAt: null, syncCount: 0 };
 function _diagSyncOk()      { _diag.lastSyncAt = Date.now(); _diag.syncCount++; }
@@ -968,14 +988,25 @@ export function subscribeToRealtime(callbacks) {
           if (val === undefined) continue;
 
           // ── Garde-fou universel : écriture locale en attente/en vol ─────────
-          // S'applique à TOUTES les clés, pas seulement aux tableaux fusionnés.
-          // Sans ça, un objet comme "versements" (mensualités payées) ou
-          // "retards"/"notes" — qui partagent le document "meta" avec d'autres
-          // champs — peut être écrasé par un ancien snapshot arrivant pendant
-          // le debounce (400-800ms) d'une écriture qu'on vient de faire (ex:
-          // cocher une mensualité payée pour un client puis la voir "revenir
-          // en arrière" quelques centaines de ms plus tard).
-          if (offlineQueue.pending[key] !== undefined) {
+          // S'applique à TOUTES les clés, SAUF "bb_contrats_v1", pas seulement
+          // aux tableaux fusionnés. Sans ça, un objet comme "versements"
+          // (mensualités payées) ou "retards"/"notes" — qui partagent le
+          // document "meta" avec d'autres champs — peut être écrasé par un
+          // ancien snapshot arrivant pendant le debounce (400-800ms) d'une
+          // écriture qu'on vient de faire (ex: cocher une mensualité payée
+          // pour un client puis la voir "revenir en arrière" quelques
+          // centaines de ms plus tard).
+          // ⚠️ "bb_contrats_v1" est exclu : contrairement aux autres clés, il
+          // a PLUSIEURS écrivains indépendants du navigateur du technicien —
+          // le client (sign.html) et Dorian en co-signature (sign-prestataire.html)
+          // écrivent via /api/sign-contract (Admin SDK), hors de cette app. Si le
+          // technicien a la moindre écriture locale en attente sur "bb_contrats_v1"
+          // (ex: il vient de cliquer "Envoyer pour signature"), ce garde-fou
+          // ignorerait alors AUSSI la vraie signature du client qui vient d'arriver
+          // côté serveur — pire, un retry de la queue locale la réécrirait ensuite
+          // par-dessus. La fusion dédiée "bb_contrats_v1" plus bas (rang de statut +
+          // tombstones) gère déjà correctement la protection sans ce risque.
+          if (key !== "bb_contrats_v1" && offlineQueue.pending[key] !== undefined) {
             const localRaw = localStorage.getItem("briblue_" + key);
             if (localRaw !== null) {
               try {
@@ -1046,12 +1077,31 @@ export function subscribeToRealtime(callbacks) {
               const RANK = { signe_complet:4, signe_client:3, demande_envoyee:2, cree:1, reset:0 };
               const localRaw = localStorage.getItem("briblue_" + key);
               const localObj = localRaw ? JSON.parse(localRaw) : {};
+              const tombstones = _readContratTombstones();
               if (localObj && typeof localObj === "object") {
                 const mergedConts = { ...val };
+                // Suppression pure (pas de recréation) : l'id n'existe plus en local
+                // mais ce snapshot distant pas encore à jour le propose encore →
+                // ne pas le laisser réapparaître tant que le serveur n'a pas rattrapé
+                // la suppression (/api/update-contract).
+                for (const [id, tombAt] of Object.entries(tombstones)) {
+                  if (tombAt >= remoteTime && !(id in localObj) && id in mergedConts) {
+                    delete mergedConts[id];
+                  }
+                }
                 for (const [id, lct] of Object.entries(localObj)) {
                   if (!lct || typeof lct !== "object") continue;
                   const rct = mergedConts[id];
                   if (!rct || typeof rct !== "object") continue; // absent du serveur → supprimé, on n'y touche pas
+                  const tombAt = tombstones[id];
+                  if (tombAt && tombAt >= remoteTime) {
+                    // Supprimé/réinitialisé localement APRÈS la dernière sauvegarde connue
+                    // du serveur : ce snapshot est encore l'ancienne version (pas encore
+                    // rattrapée par /api/update-contract) → ne pas la laisser l'emporter,
+                    // même si son statut (ex: signé) a un rang plus élevé.
+                    mergedConts[id] = lct;
+                    continue;
+                  }
                   const lr = RANK[lct.statut] ?? -1;
                   const rr = RANK[rct.statut] ?? -1;
                   if (lr > rr) {
@@ -1069,6 +1119,14 @@ export function subscribeToRealtime(callbacks) {
                 }
                 val = mergedConts;
                 patchedData[mapping.field] = mergedConts;
+                // Si une écriture locale est encore en attente/en vol pour cette
+                // clé, la remplacer par le résultat fusionné : sinon, quand le
+                // debounce finira par l'envoyer, il écraserait sur le serveur la
+                // signature qu'on vient tout juste de recevoir et d'intégrer ici.
+                if (offlineQueue.pending[key] !== undefined) {
+                  offlineQueue.pending[key] = mergedConts;
+                  _persistQueue();
+                }
               }
             } catch { /* noop */ }
           }
