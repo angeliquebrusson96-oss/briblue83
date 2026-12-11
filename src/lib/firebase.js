@@ -33,6 +33,7 @@ export const DOCS = {
   stock_meta: doc(db, "briblue", "stock_meta"), // { data: {...métadonnées par produit : unité, seuil, categorie, prix} }
   meta:       doc(db, "briblue", "meta"),       // { notes, versements, retards }
   factures:   doc(db, "briblue", "factures"),   // { data: {...factures}, counter: {annee: dernierNuméro} }
+  devis:      doc(db, "briblue", "devis"),      // { data: {...devis}, counter: {annee: dernierNuméro} }
   // Legacy — conservé pour la migration automatique au 1er démarrage
   app_data:   doc(db, "briblue", "app_data"),
 };
@@ -70,6 +71,8 @@ export const KEY_MAP = {
   "bb_notes_v1":             { doc: "meta",       field: "notes" },
   "bb_factures_v1":          { doc: "factures",   field: "data" },
   "bb_facture_counter_v1":   { doc: "factures",   field: "counter" },
+  "bb_devis_v1":             { doc: "devis",      field: "data" },
+  "bb_devis_counter_v1":     { doc: "devis",      field: "counter" },
 };
 
 // URLs REST Firestore par document (pour iOS — le SDK peut être tué en arrière-plan)
@@ -85,6 +88,7 @@ export const REST_URLS = {
   stock_meta: _restBase + "stock_meta",
   meta:       _restBase + "meta",
   factures:   _restBase + "factures",
+  devis:      _restBase + "devis",
 };
 
 // Legacy (gardé pour compatibilité avec les imports existants dans photoStore.js etc.)

@@ -5,10 +5,12 @@ import { ocrPdfFile, parseOCRText, terminateOcrWorker } from "./lib/ocr";
 import { extractPassagePhotos, migratePassagePhotosToStorage, migrateAllPassagesPhotos, migrateClientPhotoToStorage, retryPendingUploads, _getUploadQueue } from "./lib/photoStore";
 import { signInAnonymously, onAuthStateChanged } from "firebase/auth";
 import { auth } from "./lib/firebase";
+import { envoyerFactureEmail } from "./lib/factures";
+import { envoyerDevisEmail } from "./lib/devis";
 
 import { DS, Ico, IconFiche, CLIENTS_INIT, PASSAGES_INIT, PRODUITS_DEFAUT, PRODUITS_META_DEFAUT, MOIS, AC } from "./utils/constants";
 import { migrateMois, alerteClient, getEntretienMois, getControleMois, isEntretienType, isControleType, TODAY, MOIS_NOW, YEAR_NOW, totalAnnuel, getMoisVal, daysUntil, uid } from "./utils/helpers";
-import { GlobalStyles, setupPWA, sendLocalNotification, playNotifSound, playChimeMorning, playAlertRdv, playSound, toastInfo, toastError, showConfirm, ToastContainer, ConfirmModal } from "./styles";
+import { GlobalStyles, setupPWA, sendLocalNotification, playNotifSound, playChimeMorning, playAlertRdv, playSound, toastInfo, toastError, toastWarn, showConfirm, ToastContainer, ConfirmModal } from "./styles";
 import { useIsMobile, useOnlineStatus, Modal, BtnPrimary, Card, Section, Avatar, Tag } from "./components/ui";
 import { FormClient } from "./components/FormClient";
 import { FormPassage, ouvrirContrat, envoyerContratSignature, envoyerContratPDF } from "./components/FormPassage";
@@ -1406,6 +1408,8 @@ export default function App() {
   const [notes, setNotes] = useState([]);
   const [factures, setFactures] = useState({});
   const [factureCounter, setFactureCounter] = useState({});
+  const [devis, setDevis] = useState({});
+  const [devisCounter, setDevisCounter] = useState({});
   const [ready, setReady] = useState(false);
   const [ficheClient, setFicheClient] = useState(null);
   const [ficheClientTab, setFicheClientTab] = useState(null);
@@ -1494,6 +1498,8 @@ export default function App() {
     const notesData     = readLS("bb_notes_v1",     []);
     const facturesData  = readLS("bb_factures_v1",  {});
     const factureCounterData = readLS("bb_facture_counter_v1", {});
+    const devisData = readLS("bb_devis_v1", {});
+    const devisCounterData = readLS("bb_devis_counter_v1", {});
     // Un produit "par défaut" supprimé ou renommé par l'admin est marqué
     // stockMeta[nom].hidden=true — on ne le réinjecte plus jamais ensuite,
     // sinon il réapparaîtrait fantôme à chaque chargement.
@@ -1503,6 +1509,7 @@ export default function App() {
     setRdvs(rdvsData); setStock(sWithDefaults); setStockMeta(stockMetaData); setContrats(contratsData); setVersements(versementsData); setRetardsCarnet(retardsCarnetData);
     setNotes(notesData);
     setFactures(facturesData); setFactureCounter(factureCounterData);
+    setDevis(devisData); setDevisCounter(devisCounterData);
   }, []);
 
   // ─── SAVE CALLBACKS (déclarés avant runPhotoMigration qui en dépend) ────────────
@@ -1517,6 +1524,8 @@ export default function App() {
   const saveRetardsCarnet = useCallback((data) => save("bb_retards_carnet_v1", data), []);
   const saveFactures = useCallback((data) => save("bb_factures_v1", data), []);
   const saveFactureCounter = useCallback((data) => save("bb_facture_counter_v1", data), []);
+  const saveDevis = useCallback((data) => save("bb_devis_v1", data), []);
+  const saveDevisCounter = useCallback((data) => save("bb_devis_counter_v1", data), []);
   const saveNotes     = useCallback((data) => save("bb_notes_v1",      data), []);
 
   // ─── MIGRATION PHOTOS passages + clients ─────────────────────────────────────
@@ -1761,6 +1770,10 @@ export default function App() {
         if (data.data    && typeof data.data    === "object") setFactures(data.data);
         if (data.counter && typeof data.counter === "object") setFactureCounter(data.counter);
       },
+      devis: (data) => {
+        if (data.data    && typeof data.data    === "object") setDevis(data.data);
+        if (data.counter && typeof data.counter === "object") setDevisCounter(data.counter);
+      },
     });
     return unsub; // désabonnement au démontage
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1997,15 +2010,24 @@ export default function App() {
   // obligation légale française de numérotation continue, sans trou — une
   // facture n'est donc jamais supprimée après création, seulement annulée
   // (le numéro reste "consommé" même si la facture est annulée).
-  const creerFacture = useCallback((clientId, lignes) => {
+  // Envoi auto par email dès la création (demandé) → le statut part direct-
+  // ement à "envoyee" (pas de brouillon intermédiaire à valider à part).
+  const creerFacture = useCallback((clientId, lignes, options = {}) => {
     const annee = new Date().getFullYear();
     const prochain = (factureCounter[annee] || 0) + 1;
     const numero = `${annee}-${String(prochain).padStart(3, "0")}`;
     const total = lignes.reduce((s, l) => s + (Number(l.qte) || 1) * (Number(l.prixUnitaire) || 0), 0);
     const id = uid();
+    const nowIso = new Date().toISOString();
+    // Échéance à +15j même si la mention affichée reste "paiement à réception" :
+    // sert uniquement de base interne pour déclencher la relance automatique.
+    const dateEcheance = new Date(Date.now() + 15 * 86400000).toISOString().split("T")[0];
     const facture = {
       id, numero, clientId, lignes, total,
-      date: TODAY, statut: "brouillon", creeAt: new Date().toISOString(),
+      acompteValeur: options.acompteValeur || 0,
+      acompteType: options.acompteType || "montant",
+      date: TODAY, dateEcheance, statut: "envoyee",
+      creeAt: nowIso, envoyeeAt: nowIso,
     };
     setFactureCounter(prev => {
       const next = { ...prev, [annee]: prochain };
@@ -2017,8 +2039,16 @@ export default function App() {
       saveFactures(next);
       return next;
     });
+    const client = clients.find(c => c.id === clientId);
+    if (client) {
+      envoyerFactureEmail(client, facture).then(ok => {
+        if (!ok) toastWarn("Facture créée, mais l'email n'a pas pu être envoyé — vérifie l'email du client.");
+      });
+    } else {
+      toastWarn("Facture créée sans email automatique (client introuvable).");
+    }
     return facture;
-  }, [factureCounter, saveFactureCounter, saveFactures]);
+  }, [factureCounter, saveFactureCounter, saveFactures, clients]);
 
   const updateFactureStatut = useCallback((factureId, statut) => {
     setFactures(prev => {
@@ -2029,6 +2059,65 @@ export default function App() {
       return next;
     });
   }, [saveFactures]);
+
+  // ─── DEVIS ───────────────────────────────────────────────────────────────
+  // Numérotation séquentielle propre (DEV-2026-001...), indépendante de celle
+  // des factures. Email + lien de signature envoyés automatiquement à la création.
+  const creerDevis = useCallback((clientId, lignes, options = {}) => {
+    const annee = new Date().getFullYear();
+    const prochain = (devisCounter[annee] || 0) + 1;
+    const numero = `DEV-${annee}-${String(prochain).padStart(3, "0")}`;
+    const total = lignes.reduce((s, l) => s + (Number(l.qte) || 1) * (Number(l.prixUnitaire) || 0), 0);
+    const id = uid();
+    const nowIso = new Date().toISOString();
+    const devisObj = {
+      id, numero, clientId, lignes, total,
+      validiteJours: options.validiteJours || 30,
+      date: TODAY, statut: "envoye",
+      creeAt: nowIso, envoyeAt: nowIso,
+    };
+    setDevisCounter(prev => {
+      const next = { ...prev, [annee]: prochain };
+      saveDevisCounter(next);
+      return next;
+    });
+    setDevis(prev => {
+      const next = { ...prev, [id]: devisObj };
+      saveDevis(next);
+      return next;
+    });
+    const client = clients.find(c => c.id === clientId);
+    if (client) {
+      envoyerDevisEmail(client, devisObj).then(ok => {
+        if (!ok) toastWarn("Devis créé, mais l'email n'a pas pu être envoyé — vérifie l'email du client.");
+      });
+    } else {
+      toastWarn("Devis créé sans email automatique (client introuvable).");
+    }
+    return devisObj;
+  }, [devisCounter, saveDevisCounter, saveDevis, clients]);
+
+  const updateDevisStatut = useCallback((devisId, statut) => {
+    setDevis(prev => {
+      if (!prev[devisId]) return prev;
+      const champDate = statut === "refuse" ? "refuseAt" : statut === "accepte" ? "accepteAt" : null;
+      const next = { ...prev, [devisId]: { ...prev[devisId], statut, ...(champDate ? { [champDate]: new Date().toISOString() } : {}) } };
+      saveDevis(next);
+      return next;
+    });
+  }, [saveDevis]);
+
+  const convertirDevisEnFacture = useCallback((devisId) => {
+    const d = devis[devisId];
+    if (!d) return;
+    if (d.convertiFactureId) { toastWarn("Ce devis a déjà été converti en facture."); return; }
+    const facture = creerFacture(d.clientId, d.lignes);
+    setDevis(prev => {
+      const next = { ...prev, [devisId]: { ...prev[devisId], convertiFactureId: facture.id } };
+      saveDevis(next);
+      return next;
+    });
+  }, [devis, creerFacture, saveDevis]);
 
   const savePassage = useCallback(async p=>{
     const existing = passages.find(x=>x.id===p.id);
@@ -2700,7 +2789,7 @@ export default function App() {
             {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
             {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
             {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
-            {page==="factures"&&<PageFactures clients={clients} factures={factures} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut}/>}
+            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onCreateDevis={creerDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture}/>}
             {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
           </div>
         </>
@@ -2739,7 +2828,7 @@ export default function App() {
               {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
               {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
               {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
-            {page==="factures"&&<PageFactures clients={clients} factures={factures} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut}/>}
+            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onCreateDevis={creerDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture}/>}
               {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
             </div>
           </div>

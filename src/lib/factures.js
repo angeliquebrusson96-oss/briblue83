@@ -3,7 +3,7 @@
 // BRIBLUE est en franchise en base de TVA (auto-entrepreneur) : la facture
 // ne doit JAMAIS afficher de taux ni de montant de TVA, et doit porter la
 // mention légale obligatoire "TVA non applicable, art. 293 B du CGI".
-import { downloadPDF } from "./pdfGen";
+import { downloadPDF, generatePDFBase64 } from "./pdfGen";
 
 export const STATUT_FACTURE = {
   brouillon: { label: "Brouillon", color: "#64748b", bg: "#f1f5f9" },
@@ -12,8 +12,18 @@ export const STATUT_FACTURE = {
   annulee:   { label: "Annulée",   color: "#dc2626", bg: "#fef2f2" },
 };
 
-function fmtEuro(n) {
+export function fmtEuro(n) {
   return (Number(n) || 0).toLocaleString("fr", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+}
+
+// Montant de l'acompte, que la facture le saisisse en € ou en % du total.
+export function montantAcompte(facture) {
+  if (!facture?.acompteValeur) return 0;
+  const v = Number(facture.acompteValeur) || 0;
+  return facture.acompteType === "pourcentage" ? (facture.total || 0) * v / 100 : v;
+}
+export function resteAPayer(facture) {
+  return Math.max(0, (facture.total || 0) - montantAcompte(facture));
 }
 
 export function genererFactureHTML(client, facture) {
@@ -22,6 +32,8 @@ export function genererFactureHTML(client, facture) {
   // à adapter au cas par cas si besoin de mentionner une échéance différée.
   const lignesVente = (facture.lignes || []).filter(l => l.type === "vente");
   const lignesPresta = (facture.lignes || []).filter(l => l.type === "prestation");
+  const acompte = montantAcompte(facture);
+  const reste = resteAPayer(facture);
 
   const ligneRow = (l) => {
     const qte = Number(l.qte) || 1;
@@ -105,9 +117,18 @@ table td{padding:7px 12px;border:1px solid #e2e8f0;font-size:12px}
 </div>
 ${sectionVente}
 ${sectionPresta}
+${acompte > 0 ? `
+<div class="section">
+  <table>
+    <tbody>
+      <tr><td>Total facture</td><td class="center" style="width:160px"><strong>${fmtEuro(facture.total)}</strong></td></tr>
+      <tr><td>Acompte versé${facture.acompteType === "pourcentage" ? ` (${facture.acompteValeur}%)` : ""}</td><td class="center">- ${fmtEuro(acompte)}</td></tr>
+    </tbody>
+  </table>
+</div>` : ""}
 <div class="recap">
-  <div class="label">Total à payer</div>
-  <div class="total">${fmtEuro(facture.total)}</div>
+  <div class="label">${acompte > 0 ? "Reste à payer" : "Total à payer"}</div>
+  <div class="total">${fmtEuro(reste)}</div>
 </div>
 <div class="mentions">
   <strong>TVA non applicable, art. 293 B du CGI.</strong><br/>
@@ -123,4 +144,38 @@ export async function telechargerFacturePDF(client, facture) {
   const html = genererFactureHTML(client, facture);
   const nomFichier = `facture-${facture.numero}-${(client.nom || "client").replace(/\s+/g, "-")}.pdf`;
   await downloadPDF(html, nomFichier);
+}
+
+// Envoi automatique de la facture par email dès sa création (PDF en pièce jointe).
+// Ne bloque jamais la création de la facture elle-même si l'envoi échoue.
+export async function envoyerFactureEmail(client, facture) {
+  if (!client?.email) return false;
+  try {
+    const html = genererFactureHTML(client, facture);
+    const nomFichier = `facture-${facture.numero}-${(client.nom || "client").replace(/\s+/g, "-")}.pdf`;
+    const pdfBase64 = await generatePDFBase64(html);
+    const reste = resteAPayer(facture);
+    const res = await fetch("/api/send-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: "BRIBLUE <rapport-piscine@briblue83.com>",
+        to: [client.email],
+        bcc: ["briblue83@hotmail.com"],
+        subject: `Facture ${facture.numero} — BRIBLUE`,
+        html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px">
+          <h2 style="color:#0369a1">Votre facture BRIBLUE</h2>
+          <p>Bonjour <strong>${client.nom}</strong>,</p>
+          <p>Veuillez trouver ci-joint votre facture <strong>${facture.numero}</strong> d'un montant de <strong>${fmtEuro(reste)}</strong>.</p>
+          <p style="margin-top:24px">Cordialement,<br/><strong>Dorian Briaire</strong><br/>BRI BLUE — Entretien & Traitement de piscines<br/>06 67 18 61 15</p>
+        </div>`,
+        text: `Bonjour ${client.nom},\n\nVotre facture ${facture.numero} (${fmtEuro(reste)}) est en pièce jointe.\n\nCordialement,\nDorian Briaire - BRI BLUE`,
+        attachments: [{ filename: nomFichier, content: pdfBase64 }],
+      }),
+    });
+    return res.ok;
+  } catch (e) {
+    console.warn("[briblue] envoyerFactureEmail échoué:", e?.message);
+    return false;
+  }
 }
