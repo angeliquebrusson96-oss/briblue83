@@ -26,6 +26,12 @@ export function resteAPayer(facture) {
   return Math.max(0, (facture.total || 0) - montantAcompte(facture));
 }
 
+// Facture en retard : encore "envoyee" (ni payée ni annulée) et échéance dépassée.
+export function estEnRetard(facture) {
+  if (facture.statut !== "envoyee" || !facture.dateEcheance) return false;
+  return new Date(facture.dateEcheance).getTime() < Date.now();
+}
+
 const TITRE_FACTURE = {
   standard: "FACTURE",
   acompte:  "FACTURE D'ACOMPTE",
@@ -183,6 +189,37 @@ export async function envoyerFactureEmail(client, facture) {
     return res.ok;
   } catch (e) {
     console.warn("[briblue] envoyerFactureEmail échoué:", e?.message);
+    return false;
+  }
+}
+
+// Relance manuelle immédiate (bouton "Relancer maintenant"), sans attendre
+// le passage quotidien de la tâche planifiée /api/relance-impayes.
+export async function envoyerRelanceFacture(client, facture) {
+  if (!client?.email) return false;
+  try {
+    const reste = resteAPayer(facture);
+    const dateStr = new Date(facture.date || new Date()).toLocaleDateString("fr", { day: "2-digit", month: "long", year: "numeric" });
+    const res = await fetch("/api/send-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: "BRIBLUE <rapport-piscine@briblue83.com>",
+        to: [client.email],
+        bcc: ["briblue83@hotmail.com"],
+        subject: `Rappel — Facture ${facture.numero} en attente de paiement`,
+        html: `<body style="font-family:Arial,sans-serif;padding:20px">
+          <p>Bonjour <strong>${client.nom}</strong>,</p>
+          <p>Sauf erreur de notre part, la facture <strong>${facture.numero}</strong>, émise le <strong>${dateStr}</strong>, d'un montant de <strong>${fmtEuro(reste)}</strong>, reste en attente de règlement.</p>
+          <p>Merci de régulariser dans les meilleurs délais, ou de nous contacter si un paiement a déjà été effectué.</p>
+          <p style="margin-top:24px">Cordialement,<br/><strong>Dorian Briaire</strong><br/>BRI BLUE — Entretien & Traitement de piscines<br/>06 67 18 61 15</p>
+        </body>`,
+        text: `Bonjour ${client.nom},\n\nLa facture ${facture.numero}, émise le ${dateStr} (${fmtEuro(reste)}), reste en attente de règlement.\n\nCordialement,\nDorian Briaire - BRI BLUE`,
+      }),
+    });
+    return res.ok;
+  } catch (e) {
+    console.warn("[briblue] envoyerRelanceFacture échoué:", e?.message);
     return false;
   }
 }

@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import { DS, Ico } from "../utils/constants";
 import { Card, BtnPrimary } from "../components/ui";
 import { showConfirm, toastSuccess, toastError } from "../styles";
-import { STATUT_FACTURE, telechargerFacturePDF, fmtEuro, montantAcompte, resteAPayer } from "../lib/factures";
+import { STATUT_FACTURE, telechargerFacturePDF, fmtEuro, montantAcompte, resteAPayer, estEnRetard } from "../lib/factures";
 import { STATUT_DEVIS, telechargerDevisPDF, montantAcompteDevis } from "../lib/devis";
 
 const TITRE_FACTURE = { standard: null, acompte: "Acompte", solde: "Solde" };
@@ -112,6 +112,7 @@ function FactureForm({ clients, stock, stockMeta, livraisons, onCreateFacture, o
   const handleCreer = () => {
     if (!clientId) { toastError("Choisis un client."); return; }
     if (lignes.length === 0) { toastError("Ajoute au moins une ligne."); return; }
+    if (acompteActif && acompte > total) { toastError("L'acompte ne peut pas dépasser le total de la facture."); return; }
     showConfirm("Envoyer cette facture par email au client maintenant ?", () => {
       onCreateFacture(clientId, lignes, acompteActif ? { acompteValeur: Number(acompteValeur) || 0, acompteType } : undefined);
       toastSuccess("Facture créée et envoyée par email.");
@@ -174,6 +175,7 @@ function DevisForm({ clients, stock, stockMeta, onCreateDevis, onModifyDevis, ed
   const handleCreer = () => {
     if (!clientId) { toastError("Choisis un client."); return; }
     if (lignes.length === 0) { toastError("Ajoute au moins une ligne."); return; }
+    if (acompteActif && acompte > total) { toastError("L'acompte ne peut pas dépasser le total du devis."); return; }
     const options = acompteActif ? { acompteValeur: Number(acompteValeur) || 0, acompteType } : undefined;
     showConfirm(
       editing ? "Renvoyer ce devis modifié par email pour signature ?" : "Envoyer ce devis par email pour signature ?",
@@ -215,7 +217,7 @@ function DevisForm({ clients, stock, stockMeta, onCreateDevis, onModifyDevis, ed
   );
 }
 
-export function PageFactures({ clients, factures, devis, stock, stockMeta, livraisons, onCreateFacture, onUpdateStatut, onCreateDevis, onModifyDevis, onUpdateDevisStatut, onConvertDevis, onFacturerSolde }) {
+export function PageFactures({ clients, factures, devis, stock, stockMeta, livraisons, onCreateFacture, onUpdateStatut, onRelancerFacture, onCreateDevis, onModifyDevis, onUpdateDevisStatut, onConvertDevis, onFacturerSolde }) {
   const [tab, setTab] = useState("factures");
   const [showForm, setShowForm] = useState(false);
   const [editingDevis, setEditingDevis] = useState(null);
@@ -296,13 +298,15 @@ export function PageFactures({ clients, factures, devis, stock, stockMeta, livra
                   const acompte = montantAcompte(f);
                   const reste = resteAPayer(f);
                   const typeLabel = TITRE_FACTURE[f.typeFacture];
+                  const enRetard = estEnRetard(f);
                   return (
-                    <Card key={f.id}>
+                    <Card key={f.id} style={enRetard ? { border: "1.5px solid #fca5a5" } : undefined}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 }}>
                         <div>
                           <div style={{ fontWeight: 800, fontSize: 14, color: DS.dark, display: "flex", alignItems: "center", gap: 6 }}>
                             {f.numero}
                             {typeLabel && <span style={{ fontSize: 9, fontWeight: 700, color: "#7c3aed", background: "#ede9fe", padding: "2px 6px", borderRadius: 6 }}>{typeLabel}</span>}
+                            {enRetard && <span style={{ fontSize: 9, fontWeight: 700, color: DS.red, background: DS.redSoft, padding: "2px 6px", borderRadius: 6 }}>⚠️ En retard</span>}
                           </div>
                           <div style={{ fontSize: 12, color: DS.mid, marginTop: 2 }}>{cli?.nom || "Client inconnu"} · {f.date ? new Date(f.date).toLocaleDateString("fr") : ""}</div>
                         </div>
@@ -316,6 +320,12 @@ export function PageFactures({ clients, factures, devis, stock, stockMeta, livra
                           style={{ padding: "7px 12px", borderRadius: 10, background: DS.light, border: "none", cursor: "pointer", fontSize: 12, color: DS.mid, fontFamily: "inherit", fontWeight: 700 }}>
                           📄 PDF
                         </button>
+                        {f.statut === "envoyee" && (
+                          <button onClick={() => showConfirm(`Envoyer une relance à ${cli?.nom || "ce client"} maintenant ?`, () => onRelancerFacture(f.id))} className="btn-hover"
+                            style={{ padding: "7px 12px", borderRadius: 10, background: "#fffbeb", border: "none", cursor: "pointer", fontSize: 12, color: "#d97706", fontFamily: "inherit", fontWeight: 700 }}>
+                            🔔 Relancer
+                          </button>
+                        )}
                         {(f.statut === "brouillon" || f.statut === "envoyee") && (
                           <button onClick={() => onUpdateStatut(f.id, "payee")} className="btn-hover"
                             style={{ padding: "7px 12px", borderRadius: 10, background: "#f0fdf4", border: "none", cursor: "pointer", fontSize: 12, color: "#059669", fontFamily: "inherit", fontWeight: 700 }}>

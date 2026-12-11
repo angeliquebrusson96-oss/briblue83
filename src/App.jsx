@@ -5,12 +5,12 @@ import { ocrPdfFile, parseOCRText, terminateOcrWorker } from "./lib/ocr";
 import { extractPassagePhotos, migratePassagePhotosToStorage, migrateAllPassagesPhotos, migrateClientPhotoToStorage, retryPendingUploads, _getUploadQueue } from "./lib/photoStore";
 import { signInAnonymously, onAuthStateChanged } from "firebase/auth";
 import { auth } from "./lib/firebase";
-import { envoyerFactureEmail } from "./lib/factures";
+import { envoyerFactureEmail, envoyerRelanceFacture } from "./lib/factures";
 import { envoyerDevisEmail } from "./lib/devis";
 
 import { DS, Ico, IconFiche, CLIENTS_INIT, PASSAGES_INIT, PRODUITS_DEFAUT, PRODUITS_META_DEFAUT, MOIS, AC } from "./utils/constants";
 import { migrateMois, alerteClient, getEntretienMois, getControleMois, isEntretienType, isControleType, TODAY, MOIS_NOW, YEAR_NOW, totalAnnuel, getMoisVal, daysUntil, uid } from "./utils/helpers";
-import { GlobalStyles, setupPWA, sendLocalNotification, playNotifSound, playChimeMorning, playAlertRdv, playSound, toastInfo, toastError, toastWarn, showConfirm, ToastContainer, ConfirmModal } from "./styles";
+import { GlobalStyles, setupPWA, sendLocalNotification, playNotifSound, playChimeMorning, playAlertRdv, playSound, toastInfo, toastError, toastWarn, toastSuccess, showConfirm, ToastContainer, ConfirmModal } from "./styles";
 import { useIsMobile, useOnlineStatus, Modal, BtnPrimary, Card, Section, Avatar, Tag } from "./components/ui";
 import { FormClient } from "./components/FormClient";
 import { FormPassage, ouvrirContrat, envoyerContratSignature, envoyerContratPDF } from "./components/FormPassage";
@@ -2062,6 +2062,26 @@ export default function App() {
     });
   }, [saveFactures]);
 
+  // Relance manuelle (bouton), en plus de la relance quotidienne automatique.
+  const relancerFacture = useCallback((factureId) => {
+    const f = factures[factureId];
+    if (!f) return;
+    const client = clients.find(c => c.id === f.clientId);
+    if (!client?.email) { toastError("Ce client n'a pas d'email renseigné."); return; }
+    envoyerRelanceFacture(client, f).then(ok => {
+      if (ok) {
+        setFactures(prev => {
+          const next = { ...prev, [factureId]: { ...prev[factureId], relanceEnvoyeeAt: new Date().toISOString() } };
+          saveFactures(next);
+          return next;
+        });
+        toastSuccess("Relance envoyée.");
+      } else {
+        toastError("Échec de l'envoi de la relance.");
+      }
+    });
+  }, [factures, clients, saveFactures]);
+
   // ─── DEVIS ───────────────────────────────────────────────────────────────
   // Numérotation séquentielle propre (DEV-2026-001...), indépendante de celle
   // des factures. Email + lien de signature envoyés automatiquement à la création.
@@ -2854,7 +2874,7 @@ export default function App() {
             {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
             {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
             {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
-            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onCreateDevis={creerDevis} onModifyDevis={modifierDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture} onFacturerSolde={facturerSoldeDevis}/>}
+            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onRelancerFacture={relancerFacture} onCreateDevis={creerDevis} onModifyDevis={modifierDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture} onFacturerSolde={facturerSoldeDevis}/>}
             {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
           </div>
         </>
@@ -2893,7 +2913,7 @@ export default function App() {
               {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
               {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
               {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
-            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onCreateDevis={creerDevis} onModifyDevis={modifierDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture} onFacturerSolde={facturerSoldeDevis}/>}
+            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onRelancerFacture={relancerFacture} onCreateDevis={creerDevis} onModifyDevis={modifierDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture} onFacturerSolde={facturerSoldeDevis}/>}
               {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
             </div>
           </div>
