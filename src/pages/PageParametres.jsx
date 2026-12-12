@@ -264,6 +264,7 @@ export function PageParametres({
   modeExpert, onToggleExpert,
   clients = [], passages = [], rdvs = [],
   onLogout, onOpenImportHTML,
+  facturation = { titulaire: "", iban: "", bic: "" }, onUpdateFacturation,
 }) {
   const [syncMsg,      setSyncMsg]      = useState("");
   const [exportMsg,    setExportMsg]    = useState("");
@@ -857,6 +858,31 @@ export function PageParametres({
             ))}
           </div>
         )}
+      </Bloc>
+
+      {/* ── COORDONNÉES BANCAIRES (devis/factures) ── */}
+      <Bloc titre="Coordonnées bancaires" emoji="🏦">
+        <div style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 10 }}>
+          <p style={{ margin: "0 0 2px", fontSize: 11.5, color: "#64748b", lineHeight: 1.5 }}>
+            Affichées sur les devis et factures générés, pour permettre un virement. Laisse vide pour ne rien afficher.
+          </p>
+          {[
+            { key: "titulaire", label: "Titulaire du compte", placeholder: "Dorian Briaire" },
+            { key: "iban", label: "IBAN", placeholder: "FR76 XXXX XXXX XXXX XXXX XXXX XXX" },
+            { key: "bic", label: "BIC / SWIFT", placeholder: "XXXXXXXX" },
+          ].map(({ key, label, placeholder }) => (
+            <div key={key}>
+              <label style={{ display: "block", fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 4 }}>{label}</label>
+              <input
+                type="text"
+                defaultValue={facturation?.[key] || ""}
+                placeholder={placeholder}
+                onBlur={e => onUpdateFacturation?.({ [key]: e.target.value.trim() })}
+                style={{ width: "100%", padding: "10px 12px", borderRadius: 10, border: "1.5px solid #e2e8f0", fontSize: 13, fontFamily: "inherit", color: "#0f172a", background: "#fff", boxSizing: "border-box" }}
+              />
+            </div>
+          ))}
+        </div>
       </Bloc>
 
       {/* ── STATS (mode expert uniquement) ── */}

@@ -69,6 +69,7 @@ export const KEY_MAP = {
   "bb_versements_v1":        { doc: "meta",       field: "versements" },
   "bb_retards_carnet_v1":    { doc: "meta",       field: "retards" },
   "bb_notes_v1":             { doc: "meta",       field: "notes" },
+  "bb_facturation_v1":       { doc: "meta",       field: "facturation" },
   "bb_factures_v1":          { doc: "factures",   field: "data" },
   "bb_facture_counter_v1":   { doc: "factures",   field: "counter" },
   "bb_devis_v1":             { doc: "devis",      field: "data" },

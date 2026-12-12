@@ -38,7 +38,7 @@ const TITRE_FACTURE = {
   solde:    "FACTURE DE SOLDE",
 };
 
-export function genererFactureHTML(client, facture) {
+export function genererFactureHTML(client, facture, facturation = {}) {
   const dateFacture = facture.date ? new Date(facture.date).toLocaleDateString("fr") : "—";
   const titre = TITRE_FACTURE[facture.typeFacture] || TITRE_FACTURE.standard;
   // Paiement comptant par défaut (pas de délai usuel pour des clients particuliers) :
@@ -95,7 +95,9 @@ th.center{text-align:right}
 .recap{min-width:260px}
 .recap-row{display:flex;justify-content:space-between;padding:5px 0;font-size:11px;color:#4b5563}
 .recap-row.total{border-top:2px solid #1f2937;margin-top:4px;padding-top:8px;font-size:14px;font-weight:700;color:#1f2937}
-.mentions{font-size:9.5px;color:#6b7280;line-height:1.6;margin-top:28px;padding-top:14px;border-top:1px solid #e5e7eb}
+.rib{font-size:10.5px;color:#374151;line-height:1.7;margin-top:18px;padding:12px 14px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px}
+.rib-title{font-size:9px;text-transform:uppercase;letter-spacing:.5px;color:#9ca3af;font-weight:700;margin-bottom:4px}
+.mentions{font-size:9.5px;color:#6b7280;line-height:1.6;margin-top:16px;padding-top:14px;border-top:1px solid #e5e7eb}
 .mentions strong{color:#1f2937}
 .footer{margin-top:20px;text-align:center;font-size:9.5px;color:#9ca3af}
 .no-print{margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap}
@@ -141,6 +143,13 @@ ${sectionPresta}
     <div class="recap-row total"><span>${acompte > 0 ? "Reste à payer" : "Total à payer"}</span><span>${fmtEuro(reste)}</span></div>
   </div>
 </div>
+${facturation?.iban ? `
+<div class="rib">
+  <div class="rib-title">Coordonnées bancaires</div>
+  ${facturation.titulaire ? `<div>Titulaire : ${facturation.titulaire}</div>` : ""}
+  <div>IBAN : ${facturation.iban}</div>
+  ${facturation.bic ? `<div>BIC : ${facturation.bic}</div>` : ""}
+</div>` : ""}
 <div class="mentions">
   <strong>TVA non applicable, art. 293 B du CGI.</strong><br/>
   Paiement à réception, sauf accord contraire.<br/>
@@ -151,18 +160,18 @@ ${sectionPresta}
 </body></html>`;
 }
 
-export async function telechargerFacturePDF(client, facture) {
-  const html = genererFactureHTML(client, facture);
+export async function telechargerFacturePDF(client, facture, facturation) {
+  const html = genererFactureHTML(client, facture, facturation);
   const nomFichier = `facture-${facture.numero}-${(client.nom || "client").replace(/\s+/g, "-")}.pdf`;
   await downloadPDF(html, nomFichier);
 }
 
 // Envoi automatique de la facture par email dès sa création (PDF en pièce jointe).
 // Ne bloque jamais la création de la facture elle-même si l'envoi échoue.
-export async function envoyerFactureEmail(client, facture) {
+export async function envoyerFactureEmail(client, facture, facturation) {
   if (!client?.email) return false;
   try {
-    const html = genererFactureHTML(client, facture);
+    const html = genererFactureHTML(client, facture, facturation);
     const nomFichier = `facture-${facture.numero}-${(client.nom || "client").replace(/\s+/g, "-")}.pdf`;
     const pdfBase64 = await generatePDFBase64(html);
     const reste = resteAPayer(facture);

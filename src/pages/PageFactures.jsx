@@ -217,7 +217,7 @@ function DevisForm({ clients, stock, stockMeta, onCreateDevis, onModifyDevis, ed
   );
 }
 
-export function PageFactures({ clients, factures, devis, stock, stockMeta, livraisons, onCreateFacture, onUpdateStatut, onRelancerFacture, onCreateDevis, onModifyDevis, onUpdateDevisStatut, onConvertDevis, onFacturerSolde }) {
+export function PageFactures({ clients, factures, devis, stock, stockMeta, livraisons, facturation, onCreateFacture, onUpdateStatut, onRelancerFacture, onCreateDevis, onModifyDevis, onUpdateDevisStatut, onConvertDevis, onFacturerSolde }) {
   const [tab, setTab] = useState("factures");
   const [showForm, setShowForm] = useState(false);
   const [editingDevis, setEditingDevis] = useState(null);
@@ -316,7 +316,7 @@ export function PageFactures({ clients, factures, devis, stock, stockMeta, livra
                       {acompte > 0 && <div style={{ fontSize: 11, color: DS.mid, marginBottom: 10 }}>Total {fmtEuro(f.total)} · acompte {fmtEuro(acompte)} déjà versé</div>}
                       {f.relanceEnvoyeeAt && <div style={{ fontSize: 11, color: "#d97706", marginBottom: 10 }}>⏰ Relance envoyée le {new Date(f.relanceEnvoyeeAt).toLocaleDateString("fr")}</div>}
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <button onClick={() => cli && telechargerFacturePDF(cli, f)} className="btn-hover"
+                        <button onClick={() => cli && telechargerFacturePDF(cli, f, facturation)} className="btn-hover"
                           style={{ padding: "7px 12px", borderRadius: 10, background: DS.light, border: "none", cursor: "pointer", fontSize: 12, color: DS.mid, fontFamily: "inherit", fontWeight: 700 }}>
                           📄 PDF
                         </button>
@@ -379,7 +379,7 @@ export function PageFactures({ clients, factures, devis, stock, stockMeta, livra
                       <div style={{ fontSize: 18, fontWeight: 900, color: DS.dark, marginBottom: acompte > 0 ? 2 : 10 }}>{fmtEuro(d.total)}</div>
                       {acompte > 0 && <div style={{ fontSize: 11, color: DS.mid, marginBottom: 10 }}>dont acompte demandé : {fmtEuro(acompte)}</div>}
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <button onClick={() => cli && telechargerDevisPDF(cli, d)} className="btn-hover"
+                        <button onClick={() => cli && telechargerDevisPDF(cli, d, facturation)} className="btn-hover"
                           style={{ padding: "7px 12px", borderRadius: 10, background: DS.light, border: "none", cursor: "pointer", fontSize: 12, color: DS.mid, fontFamily: "inherit", fontWeight: 700 }}>
                           📄 PDF
                         </button>

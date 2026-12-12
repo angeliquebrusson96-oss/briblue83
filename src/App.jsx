@@ -1406,6 +1406,7 @@ export default function App() {
   const [versements, setVersements] = useState({});
   const [retardsCarnet, setRetardsCarnet] = useState({});
   const [notes, setNotes] = useState([]);
+  const [facturation, setFacturation] = useState({ titulaire: "", iban: "", bic: "" });
   const [factures, setFactures] = useState({});
   const [factureCounter, setFactureCounter] = useState({});
   const [devis, setDevis] = useState({});
@@ -1496,6 +1497,7 @@ export default function App() {
     const versementsData = readLS("bb_versements_v1", {});
     const retardsCarnetData = readLS("bb_retards_carnet_v1", {});
     const notesData     = readLS("bb_notes_v1",     []);
+    const facturationData = readLS("bb_facturation_v1", { titulaire: "", iban: "", bic: "" });
     const facturesData  = readLS("bb_factures_v1",  {});
     const factureCounterData = readLS("bb_facture_counter_v1", {});
     const devisData = readLS("bb_devis_v1", {});
@@ -1508,6 +1510,7 @@ export default function App() {
     setClients(cMigrated); setPassages(passagesData); setLivraisons(livraisonsData);
     setRdvs(rdvsData); setStock(sWithDefaults); setStockMeta(stockMetaData); setContrats(contratsData); setVersements(versementsData); setRetardsCarnet(retardsCarnetData);
     setNotes(notesData);
+    setFacturation(facturationData);
     setFactures(facturesData); setFactureCounter(factureCounterData);
     setDevis(devisData); setDevisCounter(devisCounterData);
   }, []);
@@ -1527,6 +1530,14 @@ export default function App() {
   const saveDevis = useCallback((data) => save("bb_devis_v1", data), []);
   const saveDevisCounter = useCallback((data) => save("bb_devis_counter_v1", data), []);
   const saveNotes     = useCallback((data) => save("bb_notes_v1",      data), []);
+  const saveFacturation = useCallback((data) => save("bb_facturation_v1", data), []);
+  const updateFacturation = useCallback((patch) => {
+    setFacturation(prev => {
+      const next = { ...prev, ...patch };
+      saveFacturation(next);
+      return next;
+    });
+  }, [saveFacturation]);
 
   // ─── MIGRATION PHOTOS passages + clients ─────────────────────────────────────
   // Pousse les clés idb: locales vers Firebase Storage → URL https:// multi-appareils
@@ -1765,6 +1776,7 @@ export default function App() {
         if (Array.isArray(data.notes))                       setNotes(data.notes);
         if (data.versements && typeof data.versements === "object") setVersements(data.versements);
         if (data.retards    && typeof data.retards    === "object") setRetardsCarnet(data.retards);
+        if (data.facturation && typeof data.facturation === "object") setFacturation(data.facturation);
       },
       factures: (data) => {
         if (data.data    && typeof data.data    === "object") setFactures(data.data);
@@ -2043,14 +2055,14 @@ export default function App() {
     });
     const client = clients.find(c => c.id === clientId);
     if (client) {
-      envoyerFactureEmail(client, facture).then(ok => {
+      envoyerFactureEmail(client, facture, facturation).then(ok => {
         if (!ok) toastWarn("Facture créée, mais l'email n'a pas pu être envoyé — vérifie l'email du client.");
       });
     } else {
       toastWarn("Facture créée sans email automatique (client introuvable).");
     }
     return facture;
-  }, [factureCounter, saveFactureCounter, saveFactures, clients]);
+  }, [factureCounter, saveFactureCounter, saveFactures, clients, facturation]);
 
   const updateFactureStatut = useCallback((factureId, statut) => {
     setFactures(prev => {
@@ -2112,14 +2124,14 @@ export default function App() {
     });
     const client = clients.find(c => c.id === clientId);
     if (client) {
-      envoyerDevisEmail(client, devisObj).then(ok => {
+      envoyerDevisEmail(client, devisObj, facturation).then(ok => {
         if (!ok) toastWarn("Devis créé, mais l'email n'a pas pu être envoyé — vérifie l'email du client.");
       });
     } else {
       toastWarn("Devis créé sans email automatique (client introuvable).");
     }
     return devisObj;
-  }, [devisCounter, saveDevisCounter, saveDevis, clients]);
+  }, [devisCounter, saveDevisCounter, saveDevis, clients, facturation]);
 
   // Modifier un devis pas encore accepté (lignes/acompte) — renvoie un nouvel
   // email avec le même lien de signature, numéro et id inchangés.
@@ -2142,12 +2154,12 @@ export default function App() {
     });
     const client = clients.find(c => c.id === existing.clientId);
     if (client) {
-      envoyerDevisEmail(client, updated).then(ok => {
+      envoyerDevisEmail(client, updated, facturation).then(ok => {
         if (!ok) toastWarn("Devis modifié, mais l'email n'a pas pu être renvoyé — vérifie l'email du client.");
       });
     }
     return updated;
-  }, [devis, saveDevis, clients]);
+  }, [devis, saveDevis, clients, facturation]);
 
   const updateDevisStatut = useCallback((devisId, statut) => {
     setDevis(prev => {
@@ -2874,8 +2886,8 @@ export default function App() {
             {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
             {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
             {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
-            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onRelancerFacture={relancerFacture} onCreateDevis={creerDevis} onModifyDevis={modifierDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture} onFacturerSolde={facturerSoldeDevis}/>}
-            {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
+            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} facturation={facturation} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onRelancerFacture={relancerFacture} onCreateDevis={creerDevis} onModifyDevis={modifierDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture} onFacturerSolde={facturerSoldeDevis}/>}
+            {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)} facturation={facturation} onUpdateFacturation={updateFacturation}/>}
           </div>
         </>
       ) : (
@@ -2913,8 +2925,8 @@ export default function App() {
               {(page==="passages"||page==="interventions")&&<PagePassages clients={clients} passages={passages} onAdd={()=>{setEditPassage(null);setDefaultClientId("");setShowFormPassage(true);}} onDelete={deletePassage} onEdit={openEditPassage} onUpdatePassageStatus={updatePassageRapportStatus} onAddClient={openAddClient} onValider={validerPassage} onChangeStatut={updateStatutPassage} onClientClick={openFicheClient}/>}
               {page==="rdv"&&<PageRdv clients={clients} rdvs={rdvs} onAdd={()=>{setEditRdv(null);setShowFormRdv(true);}} onEdit={r=>{setEditRdv(r);setShowFormRdv(true);}} onDelete={deleteRdv}/>}
               {page==="gestion"&&<PageGestion clients={clients} versements={versements} onToggleVersement={handleToggleVersement} livraisons={livraisons} onUpdateStatutLivraison={updateStatutLivraison} retardsCarnet={retardsCarnet} onToggleRetardCarnet={handleToggleRetardCarnet} contrats={contrats} onOpenContrat={(client,contrat)=>ouvrirContrat(client,contrat?.signaturePrestataire||"",contrat?.signatureClient||"",contrat)} onClientClick={openFicheClient} onEditLivraison={openEditLivraison}/>}
-            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onRelancerFacture={relancerFacture} onCreateDevis={creerDevis} onModifyDevis={modifierDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture} onFacturerSolde={facturerSoldeDevis}/>}
-              {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)}/>}
+            {page==="factures"&&<PageFactures clients={clients} factures={factures} devis={devis} stock={stock} stockMeta={stockMeta} livraisons={livraisons} facturation={facturation} onCreateFacture={creerFacture} onUpdateStatut={updateFactureStatut} onRelancerFacture={relancerFacture} onCreateDevis={creerDevis} onModifyDevis={modifierDevis} onUpdateDevisStatut={updateDevisStatut} onConvertDevis={convertirDevisEnFacture} onFacturerSolde={facturerSoldeDevis}/>}
+              {page==="parametres"&&<PageParametres modeExpert={modeExpert} onToggleExpert={toggleExpert} clients={clients} passages={passages} rdvs={rdvs} onLogout={handleLogout} onOpenImportHTML={()=>setShowImportHTML(true)} facturation={facturation} onUpdateFacturation={updateFacturation}/>}
             </div>
           </div>
         </div>

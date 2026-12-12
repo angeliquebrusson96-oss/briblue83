@@ -17,7 +17,7 @@ export const STATUT_DEVIS = {
   refuse:    { label: "Refusé",    color: "#dc2626", bg: "#fef2f2" },
 };
 
-export function genererDevisHTML(client, devis) {
+export function genererDevisHTML(client, devis, facturation = {}) {
   const dateDevis = devis.date ? new Date(devis.date).toLocaleDateString("fr") : "—";
   const dateValidite = devis.date ? new Date(new Date(devis.date).getTime() + (devis.validiteJours || 30) * 86400000).toLocaleDateString("fr") : "—";
   const lignesVente = (devis.lignes || []).filter(l => l.type === "vente");
@@ -74,6 +74,8 @@ th.center{text-align:right}
 .recap-row{display:flex;justify-content:space-between;padding:5px 0;font-size:11px;color:#4b5563}
 .recap-row.total{border-top:2px solid #1f2937;margin-top:4px;padding-top:8px;font-size:14px;font-weight:700;color:#1f2937}
 .mentions{font-size:9.5px;color:#6b7280;line-height:1.6;margin:18px 0}
+.rib{font-size:10.5px;color:#374151;line-height:1.7;margin:14px 0;padding:12px 14px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px}
+.rib-title{font-size:9px;text-transform:uppercase;letter-spacing:.5px;color:#9ca3af;font-weight:700;margin-bottom:4px}
 .sig-section{border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin-bottom:20px}
 .sig-title{font-size:12px;font-weight:700;color:#1f2937;margin-bottom:6px}
 .sig-sub{font-size:10.5px;color:#6b7280;margin-bottom:10px}
@@ -119,6 +121,13 @@ ${sectionPresta}
     ${acompte > 0 ? `<div class="recap-row"><span>Acompte demandé à la signature${devis.acompteType === "pourcentage" ? ` (${devis.acompteValeur}%)` : ""}</span><span>${fmtEuro(acompte)}</span></div>` : ""}
   </div>
 </div>
+${facturation?.iban ? `
+<div class="rib">
+  <div class="rib-title">Coordonnées bancaires</div>
+  ${facturation.titulaire ? `<div>Titulaire : ${facturation.titulaire}</div>` : ""}
+  <div>IBAN : ${facturation.iban}</div>
+  ${facturation.bic ? `<div>BIC : ${facturation.bic}</div>` : ""}
+</div>` : ""}
 <div class="mentions"><strong>TVA non applicable, art. 293 B du CGI.</strong><br/>Devis valable ${devis.validiteJours || 30} jours à compter de sa date d'émission.</div>
 <div class="sig-section">
   <div class="sig-title">Bon pour accord</div>
@@ -130,16 +139,16 @@ ${sectionPresta}
 </body></html>`;
 }
 
-export async function telechargerDevisPDF(client, devis) {
-  const html = genererDevisHTML(client, devis);
+export async function telechargerDevisPDF(client, devis, facturation) {
+  const html = genererDevisHTML(client, devis, facturation);
   const nomFichier = `devis-${devis.numero}-${(client.nom || "client").replace(/\s+/g, "-")}.pdf`;
   await downloadPDF(html, nomFichier);
 }
 
-export async function envoyerDevisEmail(client, devis) {
+export async function envoyerDevisEmail(client, devis, facturation) {
   if (!client?.email) return false;
   try {
-    const html = genererDevisHTML(client, devis);
+    const html = genererDevisHTML(client, devis, facturation);
     const nomFichier = `devis-${devis.numero}-${(client.nom || "client").replace(/\s+/g, "-")}.pdf`;
     const pdfBase64 = await generatePDFBase64(html);
     const sigLink = `${window.location.origin}/devis-sign.html?clientId=${client.id}&devisId=${devis.id}`;
