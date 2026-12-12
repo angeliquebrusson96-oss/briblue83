@@ -950,7 +950,9 @@ export function subscribeToRealtime(callbacks) {
     contrats:   { keys: ["bb_contrats_v1"],                         cb: (d) => callbacks.contrats?.(d["data"]) },
     stock:      { keys: ["bb_stock_v1"],                            cb: (d) => callbacks.stock?.(d["data"]) },
     stock_meta: { keys: ["bb_stock_meta_v1"],                       cb: (d) => callbacks.stockMeta?.(d["data"]) },
-    meta:       { keys: ["bb_versements_v1","bb_retards_carnet_v1","bb_notes_v1"], cb: (d) => callbacks.meta?.(d) },
+    meta:       { keys: ["bb_versements_v1","bb_retards_carnet_v1","bb_notes_v1","bb_facturation_v1"], cb: (d) => callbacks.meta?.(d) },
+    factures:   { keys: ["bb_factures_v1","bb_facture_counter_v1"],             cb: (d) => callbacks.factures?.(d) },
+    devis:      { keys: ["bb_devis_v1","bb_devis_counter_v1"],                  cb: (d) => callbacks.devis?.(d) },
   };
 
   for (const [docName, spec] of Object.entries(DOC_SPEC)) {
@@ -999,7 +1001,7 @@ export function subscribeToRealtime(callbacks) {
           // ⚠️ "bb_contrats_v1" est exclu : contrairement aux autres clés, il
           // a PLUSIEURS écrivains indépendants du navigateur du technicien —
           // le client (sign.html) et Dorian en co-signature (sign-prestataire.html)
-          // écrivent via /api/sign-contract (Admin SDK), hors de cette app. Si le
+          // écrivent via /api/contract (Admin SDK), hors de cette app. Si le
           // technicien a la moindre écriture locale en attente sur "bb_contrats_v1"
           // (ex: il vient de cliquer "Envoyer pour signature"), ce garde-fou
           // ignorerait alors AUSSI la vraie signature du client qui vient d'arriver

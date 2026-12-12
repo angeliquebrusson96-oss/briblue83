@@ -3,5 +3,11 @@
     "api/upload-photo.js": {
       "maxDuration": 30
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/relance-impayes",
+      "schedule": "0 8 * * *"
+    }
+  ]
 }
