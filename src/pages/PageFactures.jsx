@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import { DS, Ico } from "../utils/constants";
 import { Card, BtnPrimary } from "../components/ui";
 import { showConfirm, toastSuccess, toastError } from "../styles";
-import { STATUT_FACTURE, telechargerFacturePDF, fmtEuro, montantAcompte, resteAPayer, estEnRetard } from "../lib/factures";
+import { STATUT_FACTURE, telechargerFacturePDF, fmtEuro, montantAcompte, resteAPayer, estEnRetard, MODES_PAIEMENT } from "../lib/factures";
 import { STATUT_DEVIS, telechargerDevisPDF, montantAcompteDevis } from "../lib/devis";
 
 const TITRE_FACTURE = { standard: null, acompte: "Acompte", solde: "Solde" };
@@ -221,6 +221,7 @@ export function PageFactures({ clients, factures, devis, stock, stockMeta, livra
   const [tab, setTab] = useState("factures");
   const [showForm, setShowForm] = useState(false);
   const [editingDevis, setEditingDevis] = useState(null);
+  const [payantId, setPayantId] = useState(null);
 
   const listFactures = Object.values(factures || {}).sort((a, b) => (b.creeAt || "").localeCompare(a.creeAt || ""));
   const listDevis = Object.values(devis || {}).sort((a, b) => (b.creeAt || "").localeCompare(a.creeAt || ""));
@@ -314,31 +315,53 @@ export function PageFactures({ clients, factures, devis, stock, stockMeta, livra
                       </div>
                       <div style={{ fontSize: 18, fontWeight: 900, color: DS.dark, marginBottom: acompte > 0 ? 2 : 10 }}>{fmtEuro(reste)}</div>
                       {acompte > 0 && <div style={{ fontSize: 11, color: DS.mid, marginBottom: 10 }}>Total {fmtEuro(f.total)} · acompte {fmtEuro(acompte)} déjà versé</div>}
-                      {f.relanceEnvoyeeAt && <div style={{ fontSize: 11, color: "#d97706", marginBottom: 10 }}>⏰ Relance envoyée le {new Date(f.relanceEnvoyeeAt).toLocaleDateString("fr")}</div>}
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <button onClick={() => cli && telechargerFacturePDF(cli, f, facturation)} className="btn-hover"
-                          style={{ padding: "7px 12px", borderRadius: 10, background: DS.light, border: "none", cursor: "pointer", fontSize: 12, color: DS.mid, fontFamily: "inherit", fontWeight: 700 }}>
-                          📄 PDF
-                        </button>
-                        {f.statut === "envoyee" && (
-                          <button onClick={() => showConfirm(`Envoyer une relance à ${cli?.nom || "ce client"} maintenant ?`, () => onRelancerFacture(f.id))} className="btn-hover"
-                            style={{ padding: "7px 12px", borderRadius: 10, background: "#fffbeb", border: "none", cursor: "pointer", fontSize: 12, color: "#d97706", fontFamily: "inherit", fontWeight: 700 }}>
-                            🔔 Relancer
-                          </button>
-                        )}
-                        {(f.statut === "brouillon" || f.statut === "envoyee") && (
-                          <button onClick={() => onUpdateStatut(f.id, "payee")} className="btn-hover"
-                            style={{ padding: "7px 12px", borderRadius: 10, background: "#f0fdf4", border: "none", cursor: "pointer", fontSize: 12, color: "#059669", fontFamily: "inherit", fontWeight: 700 }}>
-                            Marquer payée
-                          </button>
-                        )}
-                        {f.statut !== "annulee" && f.statut !== "payee" && (
-                          <button onClick={() => showConfirm("Annuler cette facture ? Son numéro restera réservé (obligation légale), elle sera juste marquée annulée.", () => onUpdateStatut(f.id, "annulee"))} className="btn-hover"
-                            style={{ padding: "7px 12px", borderRadius: 10, background: DS.redSoft, border: "none", cursor: "pointer", fontSize: 12, color: DS.red, fontFamily: "inherit", fontWeight: 700 }}>
+                      {f.modePaiement && <div style={{ fontSize: 11, color: "#059669", marginBottom: 10 }}>✓ Réglée par {MODES_PAIEMENT[f.modePaiement] || f.modePaiement}</div>}
+                      {f.relances && Object.keys(f.relances).length > 0 && (
+                        <div style={{ fontSize: 11, color: "#d97706", marginBottom: 10 }}>
+                          {Object.entries(f.relances).map(([palier, at]) => (
+                            <div key={palier}>⏰ Relance {palier !== "manuelle" ? `J+${palier} ` : ""}envoyée le {new Date(at).toLocaleDateString("fr")}</div>
+                          ))}
+                        </div>
+                      )}
+                      {payantId === f.id ? (
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 4 }}>
+                          {Object.entries(MODES_PAIEMENT).map(([key, label]) => (
+                            <button key={key} onClick={() => { onUpdateStatut(f.id, "payee", { modePaiement: key }); setPayantId(null); }} className="btn-hover"
+                              style={{ padding: "7px 12px", borderRadius: 10, background: "#f0fdf4", border: "none", cursor: "pointer", fontSize: 12, color: "#059669", fontFamily: "inherit", fontWeight: 700 }}>
+                              {label}
+                            </button>
+                          ))}
+                          <button onClick={() => setPayantId(null)} className="btn-hover"
+                            style={{ padding: "7px 12px", borderRadius: 10, background: DS.light, border: "none", cursor: "pointer", fontSize: 12, color: DS.mid, fontFamily: "inherit", fontWeight: 700 }}>
                             Annuler
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      ) : (
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <button onClick={() => cli && telechargerFacturePDF(cli, f, facturation)} className="btn-hover"
+                            style={{ padding: "7px 12px", borderRadius: 10, background: DS.light, border: "none", cursor: "pointer", fontSize: 12, color: DS.mid, fontFamily: "inherit", fontWeight: 700 }}>
+                            📄 PDF
+                          </button>
+                          {f.statut === "envoyee" && (
+                            <button onClick={() => showConfirm(`Envoyer une relance à ${cli?.nom || "ce client"} maintenant ?`, () => onRelancerFacture(f.id))} className="btn-hover"
+                              style={{ padding: "7px 12px", borderRadius: 10, background: "#fffbeb", border: "none", cursor: "pointer", fontSize: 12, color: "#d97706", fontFamily: "inherit", fontWeight: 700 }}>
+                              🔔 Relancer
+                            </button>
+                          )}
+                          {(f.statut === "brouillon" || f.statut === "envoyee") && (
+                            <button onClick={() => setPayantId(f.id)} className="btn-hover"
+                              style={{ padding: "7px 12px", borderRadius: 10, background: "#f0fdf4", border: "none", cursor: "pointer", fontSize: 12, color: "#059669", fontFamily: "inherit", fontWeight: 700 }}>
+                              Marquer payée
+                            </button>
+                          )}
+                          {f.statut !== "annulee" && f.statut !== "payee" && (
+                            <button onClick={() => showConfirm("Annuler cette facture ? Son numéro restera réservé (obligation légale), elle sera juste marquée annulée.", () => onUpdateStatut(f.id, "annulee"))} className="btn-hover"
+                              style={{ padding: "7px 12px", borderRadius: 10, background: DS.redSoft, border: "none", cursor: "pointer", fontSize: 12, color: DS.red, fontFamily: "inherit", fontWeight: 700 }}>
+                              Annuler
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </Card>
                   );
                 })}

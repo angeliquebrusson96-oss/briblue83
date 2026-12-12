@@ -32,6 +32,23 @@ export function estEnRetard(facture) {
   return new Date(facture.dateEcheance).getTime() < Date.now();
 }
 
+// Nombre de jours écoulés depuis l'échéance (0 si pas encore échue).
+export function joursRetard(facture) {
+  if (!facture.dateEcheance) return 0;
+  const j = Math.floor((Date.now() - new Date(facture.dateEcheance).getTime()) / 86400000);
+  return Math.max(0, j);
+}
+
+export const MODES_PAIEMENT = {
+  especes:   "Espèces",
+  cb:        "Carte bancaire",
+  virement:  "Virement",
+  cheque:    "Chèque",
+};
+
+// Paliers de relance (jours après échéance) avec un ton qui durcit progressivement.
+export const PALIERS_RELANCE = [7, 15, 30];
+
 const TITRE_FACTURE = {
   standard: "FACTURE",
   acompte:  "FACTURE D'ACOMPTE",
@@ -204,11 +221,36 @@ export async function envoyerFactureEmail(client, facture, facturation) {
 
 // Relance manuelle immédiate (bouton "Relancer maintenant"), sans attendre
 // le passage quotidien de la tâche planifiée /api/relance-impayes.
-export async function envoyerRelanceFacture(client, facture) {
+// Contenu de la relance, ton qui durcit avec le palier (7/15/30 jours de retard).
+// `palier` absent/0 → relance manuelle "neutre" (bouton, avant toute échéance dépassée).
+function contenuRelance(client, facture, reste, dateStr, palier) {
+  if (palier >= 30) {
+    return {
+      subject: `Dernier rappel — Facture ${facture.numero} toujours impayée`,
+      intro: `Malgré nos précédents rappels, la facture <strong>${facture.numero}</strong>, émise le <strong>${dateStr}</strong>, d'un montant de <strong>${fmtEuro(reste)}</strong>, reste impayée à ce jour (plus de 30 jours de retard).`,
+      suite: `Nous vous demandons de bien vouloir régulariser cette situation sans délai. À défaut, des pénalités de retard et une indemnité forfaitaire de recouvrement pourront être appliquées, conformément à la facture, et nous nous réservons le droit d'engager une procédure de recouvrement.`,
+    };
+  }
+  if (palier >= 15) {
+    return {
+      subject: `Rappel — Facture ${facture.numero} toujours en attente`,
+      intro: `Suite à notre précédent message, la facture <strong>${facture.numero}</strong>, émise le <strong>${dateStr}</strong>, d'un montant de <strong>${fmtEuro(reste)}</strong>, reste en attente de règlement.`,
+      suite: `Merci de bien vouloir régulariser rapidement, ou de nous contacter si un paiement a déjà été effectué de votre côté.`,
+    };
+  }
+  return {
+    subject: `Rappel — Facture ${facture.numero} en attente de paiement`,
+    intro: `Sauf erreur de notre part, la facture <strong>${facture.numero}</strong>, émise le <strong>${dateStr}</strong>, d'un montant de <strong>${fmtEuro(reste)}</strong>, reste en attente de règlement.`,
+    suite: `Merci de régulariser dans les meilleurs délais, ou de nous contacter si un paiement a déjà été effectué.`,
+  };
+}
+
+export async function envoyerRelanceFacture(client, facture, palier = 0) {
   if (!client?.email) return false;
   try {
     const reste = resteAPayer(facture);
     const dateStr = new Date(facture.date || new Date()).toLocaleDateString("fr", { day: "2-digit", month: "long", year: "numeric" });
+    const { subject, intro, suite } = contenuRelance(client, facture, reste, dateStr, palier);
     const res = await fetch("/api/send-email", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -216,14 +258,14 @@ export async function envoyerRelanceFacture(client, facture) {
         from: "BRIBLUE <rapport-piscine@briblue83.com>",
         to: [client.email],
         bcc: ["briblue83@hotmail.com"],
-        subject: `Rappel — Facture ${facture.numero} en attente de paiement`,
+        subject,
         html: `<body style="font-family:Arial,sans-serif;padding:20px">
           <p>Bonjour <strong>${client.nom}</strong>,</p>
-          <p>Sauf erreur de notre part, la facture <strong>${facture.numero}</strong>, émise le <strong>${dateStr}</strong>, d'un montant de <strong>${fmtEuro(reste)}</strong>, reste en attente de règlement.</p>
-          <p>Merci de régulariser dans les meilleurs délais, ou de nous contacter si un paiement a déjà été effectué.</p>
+          <p>${intro}</p>
+          <p>${suite}</p>
           <p style="margin-top:24px">Cordialement,<br/><strong>Dorian Briaire</strong><br/>BRI BLUE — Entretien & Traitement de piscines<br/>06 67 18 61 15</p>
         </body>`,
-        text: `Bonjour ${client.nom},\n\nLa facture ${facture.numero}, émise le ${dateStr} (${fmtEuro(reste)}), reste en attente de règlement.\n\nCordialement,\nDorian Briaire - BRI BLUE`,
+        text: `Bonjour ${client.nom},\n\n${intro.replace(/<[^>]+>/g, "")}\n\n${suite}\n\nCordialement,\nDorian Briaire - BRI BLUE`,
       }),
     });
     return res.ok;

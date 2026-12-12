@@ -5,7 +5,7 @@ import { ocrPdfFile, parseOCRText, terminateOcrWorker } from "./lib/ocr";
 import { extractPassagePhotos, migratePassagePhotosToStorage, migrateAllPassagesPhotos, migrateClientPhotoToStorage, retryPendingUploads, _getUploadQueue } from "./lib/photoStore";
 import { signInAnonymously, onAuthStateChanged } from "firebase/auth";
 import { auth } from "./lib/firebase";
-import { envoyerFactureEmail, envoyerRelanceFacture } from "./lib/factures";
+import { envoyerFactureEmail, envoyerRelanceFacture, joursRetard, PALIERS_RELANCE } from "./lib/factures";
 import { envoyerDevisEmail } from "./lib/devis";
 
 import { DS, Ico, IconFiche, CLIENTS_INIT, PASSAGES_INIT, PRODUITS_DEFAUT, PRODUITS_META_DEFAUT, MOIS, AC } from "./utils/constants";
@@ -2064,26 +2064,33 @@ export default function App() {
     return facture;
   }, [factureCounter, saveFactureCounter, saveFactures, clients, facturation]);
 
-  const updateFactureStatut = useCallback((factureId, statut) => {
+  const updateFactureStatut = useCallback((factureId, statut, extra = {}) => {
     setFactures(prev => {
       if (!prev[factureId]) return prev;
       const champDate = statut === "envoyee" ? "envoyeeAt" : statut === "payee" ? "payeeAt" : statut === "annulee" ? "annuleeAt" : null;
-      const next = { ...prev, [factureId]: { ...prev[factureId], statut, ...(champDate ? { [champDate]: new Date().toISOString() } : {}) } };
+      const next = { ...prev, [factureId]: { ...prev[factureId], statut, ...extra, ...(champDate ? { [champDate]: new Date().toISOString() } : {}) } };
       saveFactures(next);
       return next;
     });
   }, [saveFactures]);
 
   // Relance manuelle (bouton), en plus de la relance quotidienne automatique.
+  // Envoie le palier (7/15/30 j de retard) correspondant au retard actuel, pour
+  // garder le même ton progressif que les relances automatiques — et ne
+  // redéclenche pas un palier déjà envoyé.
   const relancerFacture = useCallback((factureId) => {
     const f = factures[factureId];
     if (!f) return;
     const client = clients.find(c => c.id === f.clientId);
     if (!client?.email) { toastError("Ce client n'a pas d'email renseigné."); return; }
-    envoyerRelanceFacture(client, f).then(ok => {
+    const retard = joursRetard(f);
+    const deja = f.relances || {};
+    const palier = [...PALIERS_RELANCE].reverse().find(p => retard >= p && !deja[p]) || 0;
+    envoyerRelanceFacture(client, f, palier).then(ok => {
       if (ok) {
         setFactures(prev => {
-          const next = { ...prev, [factureId]: { ...prev[factureId], relanceEnvoyeeAt: new Date().toISOString() } };
+          const nowIso = new Date().toISOString();
+          const next = { ...prev, [factureId]: { ...prev[factureId], relances: { ...(prev[factureId].relances || {}), [palier || "manuelle"]: nowIso } } };
           saveFactures(next);
           return next;
         });
